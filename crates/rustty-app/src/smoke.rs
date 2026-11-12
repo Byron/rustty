@@ -1481,6 +1481,29 @@ fn check_quad_peek_prefix(
                 }
             }
         }
+        let pane = original.focused;
+        let mut tab = Tab::new(original.id, pane, fixture_directory());
+        tab.zoom = Some(pane);
+        tab.quad_roots.insert(pane);
+        *app.tab_mut(window).unwrap() = tab;
+        app.window_event(
+            event_loop,
+            key,
+            WindowEvent::ModifiersChanged((ModifiersState::CONTROL | ModifiersState::SUPER).into()),
+        );
+        if app.windows[&key].peek.is_none() {
+            return Err("Quad Peek did not activate with a designated root".into());
+        }
+        app.tab_mut(window).unwrap().quad_roots.remove(&pane);
+        let mut host = app.windows.remove(&key).unwrap();
+        let drawn = app.draw(event_loop, &mut host);
+        let cancelled = host.peek.is_none() && host.presented_peek.is_none();
+        app.windows.insert(key, host);
+        drawn?;
+        let tab = app.tab(window).unwrap();
+        if !cancelled || tab.zoom != Some(pane) || tab.focused != pane {
+            return Err("Quad Peek did not restore zoom when its last root disappeared".into());
+        }
         Ok(())
     })();
     app.loaded.config.keybinds.pop();

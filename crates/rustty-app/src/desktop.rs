@@ -6406,6 +6406,13 @@ impl App {
             return Ok(());
         };
         self.validate_hints(host);
+        if host.peek.is_some()
+            && self
+                .tab(host.id)
+                .is_none_or(|tab| tab.peek_targets(Rect::UNIT, [0.0; 2]).is_empty())
+        {
+            self.cancel_peek(host);
+        }
         let config = self.window_config(host.id).clone();
         let state = self.workspace.windows[index].clone();
         if let Some(Confirmation::Paste(paste)) = &host.confirm

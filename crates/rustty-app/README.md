@@ -434,6 +434,8 @@ The chord also starts Peek from an unzoomed view. Releasing it without a number,
 arrow, or click selection preserves the starting zoom, returning to the original
 quad or panel when Peek started zoomed. Losing native window focus cancels an
 explicit selection; an untouched Peek restores its starting zoom.
+Quad Peek requires an inferred quad or a designated quad root in the active tab.
+Removing the last target closes Peek even while the chord is held.
 
 The action has no default shortcut. For example:
 
