@@ -6075,6 +6075,16 @@ impl App {
         host.repaint();
     }
 
+    fn cancel_peek(&mut self, host: &mut Host) {
+        if let Some(peek) = host.peek.take()
+            && !peek.navigation_used
+            && let Some(tab) = self.tab_mut(host.id)
+        {
+            tab.finish_peek(peek);
+        }
+        host.repaint();
+    }
+
     fn keyboard(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -9559,7 +9569,7 @@ impl ApplicationHandler<Event> for App {
                     }
                 } else {
                     self.cancel_selection_drag(&mut host);
-                    host.peek = None;
+                    self.cancel_peek(&mut host);
                     host.modifiers = Modifiers::default();
                     host.consumed_keys.clear();
                     host.divider_drag = None;
@@ -9611,7 +9621,7 @@ impl ApplicationHandler<Event> for App {
                     if host.window.has_focus() {
                         self.finish_peek(&mut host);
                     } else {
-                        host.peek = None;
+                        self.cancel_peek(&mut host);
                     }
                 } else if host.peek.is_none() && !host.ui_input() && !outliner_hover {
                     let trigger = self
