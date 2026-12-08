@@ -1299,7 +1299,7 @@ impl<R: Read> Decoder<R> {
             shape: decode_shape(shape),
             visible: modes.dec(25),
             blink: modes.dec(12),
-            pending_wrap: flags & 1 != 0 && x.min(usize::from(cols) - 1) == usize::from(cols) - 1,
+            pending_wrap: flags & 1 != 0,
             protected: flags & 2 != 0,
             semantic: decode_semantic((flags >> 2) & 3),
             style: pen,
@@ -1345,7 +1345,7 @@ impl<R: Read> Decoder<R> {
                     row,
                     style,
                     protected: flags & 1 != 0,
-                    pending_wrap: flags & 2 != 0 && col == usize::from(cols) - 1,
+                    pending_wrap: flags & 2 != 0,
                     ..screen.cursor.clone()
                 },
                 origin: flags & 4 != 0,
@@ -1375,7 +1375,6 @@ impl<R: Read> Decoder<R> {
         screen.restore_semantic_prompt_seen();
         let cursor_cols = usize::from(cols).min(screen.row(screen.cursor.row).cells.len());
         screen.cursor.col = x.min(cursor_cols - 1);
-        screen.cursor.pending_wrap = flags & 1 != 0 && screen.cursor.col == cursor_cols - 1;
         screen.sync_cursor_resources();
         if self.peek_tag()? == kitty::STORAGE {
             let payload = self.record(kitty::STORAGE)?;

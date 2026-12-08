@@ -846,9 +846,7 @@ fn kitty_keyboard_ring_overflows_pops_and_resumes_after_restore() {
 
 #[test]
 fn snapshot_clamps_cursor_to_logical_and_physical_widths() {
-    for (physical, logical, x, expected, pending) in
-        [(4, 8, 3, 3, true), (8, 4, 7, 3, true), (8, 4, 0, 0, false)]
-    {
+    for (physical, logical, x, expected) in [(4, 8, 3, 3), (8, 4, 7, 3), (8, 4, 0, 0)] {
         let mut source = Terminal::new(physical, 1, 10);
         source.feed(&b"ABCDEFGH"[..usize::from(physical)]);
         let mut stream = records(&encode_to_vec(&source).unwrap());
@@ -857,7 +855,7 @@ fn snapshot_clamps_cursor_to_logical_and_physical_widths() {
         stream[1].1[12..14].copy_from_slice(&u16::to_le_bytes(x));
         let mut terminal = decode(frame(&stream).as_slice(), DecodeOptions::default()).unwrap();
         assert_eq!(terminal.screen().cursor.col, expected);
-        assert_eq!(terminal.screen().cursor.pending_wrap, pending);
+        assert!(terminal.screen().cursor.pending_wrap);
         assert_eq!(terminal.screen().row(0).cells.len(), usize::from(physical));
         terminal.feed(b"\x1b[C");
         assert_eq!(
@@ -865,6 +863,31 @@ fn snapshot_clamps_cursor_to_logical_and_physical_widths() {
             (expected + 1).min(usize::from(logical) - 1)
         );
         assert!(terminal.screen().cursor.col < terminal.screen().row(0).cells.len());
+    }
+}
+
+#[test]
+fn snapshot_retains_pending_wrap_away_from_the_last_column() {
+    let margin = b"\x1b[?69h\x1b[3;12s\x1b[1;3Hten chars!";
+    for (setup, after) in [
+        (b"".as_slice(), b"X".as_slice()),
+        (b"\x1b7\r\n", b"\x1b8X"),
+        (b"\x1b[?69l", b"X"),
+        (b"\x1b7\x1b[1;20s\x1b8", b"X"),
+    ] {
+        let mut source = Terminal::new(24, 6, 10);
+        source.feed(margin);
+        assert!(source.screen().cursor.pending_wrap);
+        source.feed(setup);
+        let mut restored = decode(
+            encode_to_vec(&source).unwrap().as_slice(),
+            DecodeOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(source.screen().cursor, restored.screen().cursor);
+        source.feed(after);
+        restored.feed(after);
+        same_terminal(&source, &restored);
     }
 }
 
