@@ -1,4 +1,7 @@
-# Rustty key-to-echo latency on a 120 Hz display
+# Rustty key-to-echo latency on the 120 Hz Dell
+
+Use the built-in Retina measurements as the baseline for follow-up runs.
+[Built-in baseline](builtin/README.md)
 
 Rustty's median key-to-presentation latency was 14.21 ms at 30 ms spacing
 and 14.42 ms at 100 ms spacing. Rustty drew and presented 627 frames across
