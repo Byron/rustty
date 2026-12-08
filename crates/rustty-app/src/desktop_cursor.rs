@@ -247,7 +247,7 @@ impl Drop for FullFrameTransaction {
     }
 }
 
-fn view(window: &Window) -> Result<&NSView> {
+pub(super) fn view(window: &Window) -> Result<&NSView> {
     MainThreadMarker::new().ok_or("cursor layer requires the main thread")?;
     let handle = window.window_handle()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {

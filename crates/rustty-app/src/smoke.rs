@@ -82,6 +82,8 @@ fn hover_measurement_restarts_for_motion_and_leaving_but_not_duplicate_events() 
         screen_shake: None,
         #[cfg(target_os = "macos")]
         cursor_benchmark: None,
+        #[cfg(target_os = "macos")]
+        key_latency: None,
         report: None,
     };
     let position = Some(Pos2::new(100.0, 100.0));
@@ -126,16 +128,41 @@ pub(super) struct Smoke {
     screen_shake: Option<screen_shake_smoke::Check>,
     #[cfg(target_os = "macos")]
     cursor_benchmark: Option<CursorBenchmark>,
+    #[cfg(target_os = "macos")]
+    pub(super) key_latency: Option<key_latency::Benchmark>,
     report: Option<serde_json::Value>,
 }
 impl Smoke {
     pub fn from_env(loaded: &mut LoadedConfig) -> Result<Option<Self>> {
         let Some(directory) = std::env::var_os("RUSTTY_SMOKE_DIR") else {
+            if std::env::var_os("RUSTTY_SMOKE_KEY_LATENCY").is_some() {
+                return Err("key latency benchmark requires RUSTTY_SMOKE_DIR".into());
+            }
             return Ok(None);
         };
+        #[cfg(not(target_os = "macos"))]
+        if std::env::var_os("RUSTTY_SMOKE_KEY_LATENCY").is_some() {
+            return Err("key latency benchmark requires macOS".into());
+        }
+        #[cfg(target_os = "macos")]
+        let key_latency = key_latency::Benchmark::from_env()?;
+        let offscreen = std::env::var_os("RUSTTY_SMOKE_OFFSCREEN").is_some();
+        #[cfg(target_os = "macos")]
+        if key_latency.is_some()
+            && (offscreen
+                || [
+                    "RUSTTY_SMOKE_TIMING",
+                    "RUSTTY_SMOKE_CURSOR_LAYER",
+                    "RUSTTY_TMUXX_SMOKE_DIR",
+                ]
+                .iter()
+                .any(|name| std::env::var_os(name).is_some()))
+        {
+            return Err("key latency benchmark requires its own visible Metal window".into());
+        }
         let directory = PathBuf::from(directory);
         fs::create_dir_all(&directory)?;
-        for name in [
+        let outputs: &[&str] = &[
             "window.png",
             "cursor-layer-capture.png",
             "cursor-ordinary-capture.png",
@@ -174,7 +201,14 @@ impl Smoke {
             "outliner-quick.png",
             "result.json",
             "timing.json",
-        ] {
+        ];
+        #[cfg(target_os = "macos")]
+        let outputs = if key_latency.is_some() {
+            &["key-latency.json"]
+        } else {
+            outputs
+        };
+        for name in outputs {
             match fs::remove_file(directory.join(name)) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -207,7 +241,7 @@ impl Smoke {
         Self::configure(loaded);
         Ok(Some(Self {
             directory,
-            offscreen: std::env::var_os("RUSTTY_SMOKE_OFFSCREEN").is_some(),
+            offscreen,
             interactive_deck: std::env::var_os("RUSTTY_SMOKE_INTERACTIVE_DECK").is_some(),
             hover: std::env::var_os("RUSTTY_SMOKE_HOVER").is_some(),
             pointer: None,
@@ -235,6 +269,8 @@ impl Smoke {
             screen_shake: None,
             #[cfg(target_os = "macos")]
             cursor_benchmark,
+            #[cfg(target_os = "macos")]
+            key_latency,
             report: None,
         }))
     }
@@ -243,6 +279,8 @@ impl Smoke {
         let timing = std::env::var_os("RUSTTY_SMOKE_TIMING").is_some();
         let cursor_benchmark =
             cfg!(target_os = "macos") && std::env::var_os("RUSTTY_SMOKE_CURSOR_LAYER").is_some();
+        let key_latency =
+            cfg!(target_os = "macos") && std::env::var_os("RUSTTY_SMOKE_KEY_LATENCY").is_some();
         let deck_only = std::env::var("RUSTTY_SMOKE_DECK").as_deref() == Ok("only")
             || std::env::var_os("RUSTTY_SMOKE_AGENT_PEEK").is_some();
         let hints_only = std::env::var_os("RUSTTY_SMOKE_HINTS").is_some();
@@ -256,7 +294,7 @@ impl Smoke {
         let mouse_leave_only = std::env::var_os("RUSTTY_SMOKE_MOUSE_LEAVE").is_some();
         let screen_shake = std::env::var_os("RUSTTY_SMOKE_SCREEN_SHAKE").is_some();
         let outliner = std::env::var_os("RUSTTY_SMOKE_OUTLINER").is_some();
-        if timing || cursor_benchmark {
+        if timing || cursor_benchmark || key_latency {
             let renderer = loaded.config.renderer;
             loaded.config = Config::default();
             loaded.config.renderer = renderer;
@@ -267,6 +305,20 @@ impl Smoke {
                 "Menlo".into()
             }];
             loaded.config.font_size = 13.0;
+        }
+        #[cfg(target_os = "macos")]
+        if key_latency {
+            let command = config::Command::Direct(vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                key_latency::COMMAND.into(),
+            ]);
+            loaded.config.command = Some(command.clone());
+            loaded.config.initial_command = Some(command);
+            loaded.config.working_directory = Some(fixture_directory());
+            loaded.config.window_save_state = config::WindowSaveState::Never;
+            loaded.config.window_animations = Some(false);
+            return;
         }
         #[cfg(not(target_os = "windows"))]
         let command = if screen_shake {
@@ -384,9 +436,9 @@ impl Smoke {
             *self.events.entry(event).or_default() += 1;
         }
     }
-    pub(super) fn next_cursor_poll(&self) -> Option<Instant> {
+    pub(super) fn next_native_poll(&self) -> Option<Instant> {
         #[cfg(target_os = "macos")]
-        if self.cursor_benchmark.is_some() {
+        if self.cursor_benchmark.is_some() || self.key_latency.is_some() {
             return Some(self.next);
         }
         None
@@ -421,6 +473,13 @@ impl Smoke {
     }
     pub fn step(&mut self, app: &mut App, event_loop: &ActiveEventLoop) -> Result<bool> {
         self.check_background_windows(app)?;
+        #[cfg(target_os = "macos")]
+        if let Some(probe) = &mut self.key_latency {
+            if Instant::now() >= self.deadline {
+                return Err(probe.timeout());
+            }
+            return probe.step(app, &self.directory, &mut self.next);
+        }
         if std::env::var_os("RUSTTY_SMOKE_SCREEN_SHAKE").is_some() {
             if self.screen_shake.is_none() {
                 self.screen_shake = Some(screen_shake_smoke::Check::new(app, event_loop)?);

@@ -930,6 +930,29 @@ Set `RUSTTY_SMOKE_HOVER=1` in a foreground run to require a stationary pointer o
 during the idle interval. Move the pointer into a test pane before the 45-second
 timeout; leaving the pane or moving the pointer restarts the interval.
 
+### macOS key-to-echo benchmark
+
+Run on an unlocked desktop with the display under test set as the primary display.
+The benchmark opens a temporary window without taking keyboard focus, then sends
+AppKit key events to its own view. A disposable PTY echoes the input. Ten warmup
+keys precede 100 measured presses at either 30 or 100 ms spacing.
+
+```sh
+cargo build --release --offline -p rustty-app --bin rustty
+for interval in 100 30; do
+  output=$(mktemp -d)
+  RUSTTY_SMOKE_DIR="$output" RUSTTY_SMOKE_KEY_LATENCY="$interval" \
+    target/release/rustty --config-default-files=false --renderer=gpu
+  echo "$output/key-latency.json"
+done
+```
+
+`key-latency.json` records the monitor and refresh rate, per-key latency from
+Rustty's keyboard handler to Metal's first presentation containing the echo,
+and draw and presentation counts. A stale draw acquires a drawable after a key
+arrives while still using the preceding terminal contents. The report also
+counts keys whose stale draw reached the display before the echo.
+
 ### Copying visual state during an upgrade
 
 Hold **Option** on macOS or **Alt** on Windows while choosing **Quit** to open a

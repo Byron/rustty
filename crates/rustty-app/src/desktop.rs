@@ -12,6 +12,9 @@ mod drag;
 #[path = "handoff_ui.rs"]
 mod handoff_ui;
 #[cfg(target_os = "macos")]
+#[path = "key_latency.rs"]
+mod key_latency;
+#[cfg(target_os = "macos")]
 #[path = "desktop_cursor.rs"]
 mod native_cursor;
 #[cfg(target_os = "macos")]
@@ -1709,9 +1712,11 @@ pub fn run() -> Result<()> {
     let background_smoke = background_smoke || handoff_ui::smoke_directory().is_some();
     let mut builder = EventLoop::<Event>::with_user_event();
     #[cfg(target_os = "macos")]
+    let key_latency = std::env::var_os("RUSTTY_SMOKE_KEY_LATENCY").is_some();
+    #[cfg(target_os = "macos")]
     {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-        if background_smoke {
+        if background_smoke || key_latency {
             builder.with_activation_policy(ActivationPolicy::Accessory);
         }
         if background_smoke || std::env::var_os("RUSTTY_SMOKE_DIR").is_some() {
@@ -1782,7 +1787,11 @@ pub fn run() -> Result<()> {
         state_path = directory.join("workspace.json");
     }
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    let handoff = if background_smoke && handoff_ui::smoke_directory().is_none() {
+    let background_state = background_smoke;
+    #[cfg(target_os = "macos")]
+    let background_state = background_state || key_latency;
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let handoff = if background_state && handoff_ui::smoke_directory().is_none() {
         None
     } else {
         match handoff_ui::State::new() {
@@ -2687,6 +2696,11 @@ impl App {
         {
             frame = bounds;
         }
+        #[cfg(target_os = "macos")]
+        let key_latency = self
+            .smoke
+            .as_ref()
+            .is_some_and(|smoke| smoke.key_latency.is_some());
         let attributes = Window::default_attributes()
             .with_title("Rustty")
             .with_active(activate)
@@ -2699,6 +2713,14 @@ impl App {
             .with_position(LogicalPosition::new(frame[0], frame[1]))
             .with_min_inner_size(MIN_WINDOW_SIZE)
             .with_transparent(config.background_opacity < 1.0);
+        #[cfg(target_os = "macos")]
+        let attributes = if key_latency {
+            attributes
+                .with_title("Rustty Key Latency")
+                .with_window_level(winit::window::WindowLevel::AlwaysOnTop)
+        } else {
+            attributes
+        };
         #[cfg(target_os = "macos")]
         let attributes = attributes
             // AppKit consumes the activation click before any terminal/UI action.
@@ -2733,7 +2755,11 @@ impl App {
         #[cfg(target_os = "macos")]
         if self.smoke.is_some()
             && !self.background_smoke
-            && let Some(monitor) = smoke::monitor(event_loop)
+            && let Some(monitor) = if key_latency {
+                event_loop.primary_monitor()
+            } else {
+                smoke::monitor(event_loop)
+            }
         {
             let position = monitor.position().to_logical::<f64>(monitor.scale_factor());
             // AppKit can constrain the initial frame to the active screen.
@@ -3935,6 +3961,14 @@ impl App {
         }
         let directory_report = if let Ok(mut terminal) = pane.session.terminal() {
             pane.sync_output.update(&mut terminal, Instant::now());
+            #[cfg(target_os = "macos")]
+            if let Some(probe) = self
+                .smoke
+                .as_mut()
+                .and_then(|smoke| smoke.key_latency.as_mut())
+            {
+                probe.output(id, &terminal);
+            }
             Some(terminal.working_directory.clone())
         } else {
             pane.sync_output.deadline = None;
@@ -6331,6 +6365,14 @@ impl App {
         host: &mut Host,
         key: &winit::event::KeyEvent,
     ) -> bool {
+        #[cfg(target_os = "macos")]
+        if let Some(probe) = self
+            .smoke
+            .as_mut()
+            .and_then(|smoke| smoke.key_latency.as_mut())
+        {
+            probe.key_received(host.id, key);
+        }
         if self.agent_peek_key(host, key) {
             return true;
         }
@@ -6648,6 +6690,16 @@ impl App {
         let Some(index) = self.index(host.id) else {
             return Ok(());
         };
+        #[cfg(target_os = "macos")]
+        let latency_pane = self
+            .smoke
+            .as_ref()
+            .and_then(|smoke| smoke.key_latency.as_ref())
+            .and_then(|probe| probe.pane(host.id));
+        #[cfg(target_os = "macos")]
+        let latency_started = latency_pane.map(|_| objc2_quartz_core::CACurrentMediaTime());
+        #[cfg(target_os = "macos")]
+        let mut latency_echo = None;
         self.validate_hints(host);
         let mut config = self.window_config(host.id).clone();
         if host.background_opaque {
@@ -7424,6 +7476,10 @@ impl App {
                             }
                             composed_pane.offset = shake_offsets.get(&id).copied().unwrap_or([0.0; 2]).map(|value| value * scale);
                             composition.push(composed_pane);
+                            #[cfg(target_os = "macos")]
+                            if latency_pane == Some(id) {
+                                latency_echo = key_latency::echoed(&prepared.screen);
+                            }
                             accessible.push((id, visual.rect.intersect(content)));
                             if id == focused && accepts_input {
                                 terminal_ime_rect = Some(prepared.ime_rect.translate(visual.rect.min - rect.min));
@@ -8377,14 +8433,29 @@ impl App {
             );
             output.textures_delta.clear();
         } else {
-            self.painter.paint(
+            #[cfg(target_os = "macos")]
+            let trace = latency_echo
+                .zip(latency_started)
+                .and_then(|(echo, started)| {
+                    self.smoke
+                        .as_ref()?
+                        .key_latency
+                        .as_ref()
+                        .map(|probe| probe.begin_frame(echo, started))
+                });
+            let result = self.painter.paint(
                 host.viewport,
                 output.pixels_per_point,
                 &primitives,
                 &mut output.textures_delta,
                 std::mem::take(&mut host.capture),
                 &host.window,
-            )?;
+            );
+            #[cfg(target_os = "macos")]
+            if let Some(trace) = trace {
+                trace.submitted();
+            }
+            result?;
         }
         #[cfg(target_os = "macos")]
         let painted = self.painter.terminal_paints(host.id) > paints_before;
@@ -10220,7 +10291,7 @@ impl ApplicationHandler<Event> for App {
             )
             .chain(self.smoke.as_ref().map(|smoke| {
                 smoke
-                    .next_cursor_poll()
+                    .next_native_poll()
                     .unwrap_or(now + Duration::from_millis(50))
             }))
             .min();
