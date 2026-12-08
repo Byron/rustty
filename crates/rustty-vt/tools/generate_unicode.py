@@ -91,7 +91,8 @@ for cp in range(count):
     standalone = 2 if cp == 0x20E3 else width
     width = 0 if zero and not modifier[cp] and prop != "Prepend" else min(2, standalone)
     if prop in ("Control", "CR", "LF"): prop = "Other"
-    value = width | (int(bool(zero)) << 2) | (names.index(prop) << 3) | (variation[cp] << 8)
+    # A skin tone requests emoji presentation and widens its cluster.
+    value = width | (int(bool(zero and not modifier[cp])) << 2) | (names.index(prop) << 3) | (variation[cp] << 8)
     values += struct.pack("<H", value)
     if value != previous:
         out += struct.pack("<IH", cp, value)

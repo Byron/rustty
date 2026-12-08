@@ -79,3 +79,26 @@ fn unicode18_clusters_survive_chunked_terminal_input() {
         assert_eq!(terminal.screen().row(0).cells[col].width(), 2);
     }
 }
+#[test]
+fn emoji_modifiers_widen_text_default_clusters() {
+    for base in ['☝', '⛹', '✌', '✍', '🏋', '🏌', '🕴', '🕵', '🖐'] {
+        assert_eq!(unicode::codepoint_width(base), 1);
+        for tone in ['🏻', '🏼', '🏽', '🏾', '🏿'] {
+            let cluster = format!("{base}{tone}");
+            assert_eq!(unicode::grapheme_width(&cluster), (cluster.len(), 2));
+            for col in 1..=3 {
+                let mut terminal = Terminal::new(3, 4, 0);
+                terminal.feed(format!("\x1b[?2027h\x1b[1;{col}H{cluster}").as_bytes());
+                let (x, y) = if col == 3 { (0, 1) } else { (col - 1, 0) };
+                let screen = terminal.screen();
+                let row = screen.row(y);
+                assert_eq!(row.cells[x].width(), 2);
+                assert_eq!(&*screen.cell_text(row, x), cluster);
+            }
+        }
+    }
+    let unpaired = "a🏻";
+    assert_eq!(unicode::grapheme_width(unpaired), (1, 1));
+    let prepend = "\u{0600}🏻";
+    assert_eq!(unicode::grapheme_width(prepend), (prepend.len(), 2));
+}

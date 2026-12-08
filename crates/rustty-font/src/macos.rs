@@ -950,16 +950,19 @@ mod tests {
             bold.pixels.iter().map(|b| u64::from(*b)).sum::<u64>()
                 > regular.pixels.iter().map(|b| u64::from(*b)).sum::<u64>()
         );
-        let emoji = fonts.shape("🙂", FontStyle::Regular).unwrap();
-        let bitmap = fonts.rasterize(&emoji[0]).unwrap();
-        assert_eq!(bitmap.format, BitmapFormat::Rgba);
-        assert!(
-            bitmap
-                .pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|p| p[3] > 0 && (p[0] != p[1] || p[1] != p[2]))
-        );
+        for text in ["🙂", "☝🏻", "🕵🏾‍♂️"] {
+            let emoji = fonts.shape(text, FontStyle::Regular).unwrap();
+            let bitmap = fonts.rasterize(&emoji[0]).unwrap();
+            assert_eq!(bitmap.format, BitmapFormat::Rgba, "{text}");
+            assert!(
+                bitmap
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[3] > 0 && (p[0] != p[1] || p[1] != p[2])),
+                "{text}"
+            );
+        }
     }
 }
