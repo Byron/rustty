@@ -1,4 +1,4 @@
-use rustty_vt::{ScrollbackLimits, Selection, Terminal};
+use rustty_vt::{ScrollbackLimits, Selection, SemanticContent, Terminal};
 
 #[test]
 fn index_scrolling_preserves_complete_row_metadata() {
@@ -188,6 +188,29 @@ fn partial_width_line_shifts_preserve_row_wrap_metadata() {
                 .collect::<Vec<_>>(),
             wraps
         );
+    }
+}
+
+#[test]
+fn partial_line_shifts_keep_prompt_marks_from_both_rows() {
+    for cross_page in [false, true] {
+        for (command, margins, prompt, expected) in [
+            ('L', "3;10", 4, 4),
+            ('L', "1;8", 3, 4),
+            ('M', "3;10", 3, 3),
+            ('M', "1;8", 4, 3),
+        ] {
+            let mut terminal = Terminal::new(10, 5, 100_000);
+            if cross_page {
+                let first = terminal.screen().page_allocations().next().unwrap();
+                terminal.feed(&b"\n".repeat(usize::from(first.capacity.rows) + 1));
+                assert_eq!(terminal.screen().page_allocations().count(), 2);
+            }
+            terminal.feed(format!("\x1b[{prompt};1H\x1b]133;A\x07$ \x1b]133;C\x07\x1b[?69h\x1b[{margins}s\x1b[3;3H\x1b[{command}").as_bytes());
+            let row = terminal.screen().row(expected - 1);
+            assert_eq!(row.semantic, SemanticContent::Prompt);
+            assert_eq!(row.cells[0].semantic(), SemanticContent::Prompt);
+        }
     }
 }
 
