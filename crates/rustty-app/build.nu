@@ -68,7 +68,7 @@ def main [
     do --capture-errors { ^plutil -lint ($contents | path join Info.plist) }
     # Finder normalizes file names when copying an app. Preserve supplementary Unicode characters.
     do --capture-errors {
-        ^/usr/bin/ruby -e '
+        ^/usr/bin/ruby --encoding=UTF-8 -e '
             paths = Dir.glob(File.join(ARGV[0], "**", "*"), File::FNM_DOTMATCH)
             paths.sort_by { |path| -path.count("/") }.each do |path|
               name = File.basename(path)
