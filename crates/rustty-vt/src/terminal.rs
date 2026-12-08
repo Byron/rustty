@@ -2661,6 +2661,7 @@ impl Terminal {
                 if !self.tmux_graphics
                     && !self.alternate_active
                     && self.screen().semantic_prompt_seen
+                    && cursor.semantic != SemanticContent::Output
                     && self
                         .screen()
                         .rows()

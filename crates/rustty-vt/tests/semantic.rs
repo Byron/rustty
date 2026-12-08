@@ -230,7 +230,7 @@ fn complete_display_erasure_follows_input_copied_from_alternate_screen() {
 }
 
 #[test]
-fn complete_display_erasure_tracks_rows_from_public_cursor_semantics() {
+fn complete_display_erasure_requires_a_live_prompt_cursor() {
     for (semantic, text, expected) in [
         (
             SemanticContent::Input,
@@ -246,7 +246,9 @@ fn complete_display_erasure_tracks_rows_from_public_cursor_semantics() {
         let mut terminal = output_before_prompt();
         terminal.screen_mut().cursor.semantic = semantic;
         terminal.feed(text);
-        terminal.screen_mut().cursor.semantic = SemanticContent::Output;
+        let mut running = terminal.clone();
+        running.screen_mut().cursor.semantic = SemanticContent::Output;
+        assert_ed2_history(&mut running, &[]);
         assert_ed2_history(
             &mut terminal,
             &["out", "out", "out", expected[0], expected[1]],
@@ -255,11 +257,11 @@ fn complete_display_erasure_tracks_rows_from_public_cursor_semantics() {
 }
 
 #[test]
-fn complete_display_erasure_keeps_prompt_history_across_soft_reset_only() {
+fn complete_display_erasure_during_output_stays_out_of_history_after_reset() {
     let mut terminal = output_before_prompt();
     terminal.feed(b"\x1b]133;P\x07prompt\x1b]133;C\x07\x1b[!p");
     assert_eq!(terminal.screen().cursor.semantic, SemanticContent::Output);
-    assert_ed2_history(&mut terminal, &["out", "out", "out", "prompt"]);
+    assert_ed2_history(&mut terminal, &[]);
 
     terminal.feed(b"\x1bcplain\r\noutput");
     assert_ed2_history(&mut terminal, &[]);
@@ -288,7 +290,7 @@ fn complete_display_erasure_restores_an_input_cursor_before_its_first_linefeed()
 }
 
 #[test]
-fn complete_display_erasure_retains_imported_prompt_rows_with_output_cursor() {
+fn complete_display_erasure_ignores_imported_prompt_rows_with_output_cursor() {
     let mut source = output_before_prompt();
     source.feed(b"\x1b]133;P\x07prompt\x1b]133;C\x07");
     let bytes = snapshot::encode_to_vec(&source).unwrap();
@@ -301,16 +303,10 @@ fn complete_display_erasure_retains_imported_prompt_rows_with_output_cursor() {
         .unwrap()
         .restore_into(&mut visual)
         .unwrap();
-    for mut restored in [source.clone(), binary, json] {
+    for mut restored in [source, binary, json, visual] {
         assert_eq!(restored.screen().cursor.semantic, SemanticContent::Output);
-        assert_ed2_history(&mut restored, &["out", "out", "out", "prompt"]);
+        assert_ed2_history(&mut restored, &[]);
     }
-    // Visual restore resolves default backgrounds to RGB, preserving even its blank rows.
-    assert_eq!(visual.screen().cursor.semantic, SemanticContent::Output);
-    assert_ed2_history(
-        &mut visual,
-        &["out", "out", "out", "prompt", "", "", "", ""],
-    );
 }
 
 #[test]

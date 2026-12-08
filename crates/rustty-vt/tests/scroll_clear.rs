@@ -19,6 +19,18 @@ fn clearing_at_a_prompt_preserves_output_above_trailing_blank_rows() {
 }
 
 #[test]
+fn clear_during_command_output_does_not_repopulate_scrollback() {
+    let mut terminal = Terminal::new(10, 15, 100);
+    terminal.feed(&b"x\r\n".repeat(20));
+    terminal.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07clear\r\n\x1b]133;C\x07");
+    assert!(terminal.screen().history_len() > 0);
+    terminal.feed(b"\x1b[3J\x1b[H\x1b[2J");
+    let screen = terminal.screen();
+    assert_eq!(screen.history_len(), 0);
+    assert!(screen.rows().all(|row| screen.row_text(row).is_empty()));
+}
+
+#[test]
 fn scroll_clear_retains_rows_when_ordinary_scrollback_is_disabled() {
     for alternate in [false, true] {
         let mut terminal = Terminal::with_limits(8, 3, ScrollbackLimits::NONE);
