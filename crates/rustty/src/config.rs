@@ -91,6 +91,7 @@ config_enum!(CursorStyle { Block => "block", Bar => "bar", Underline => "underli
 config_enum!(GraphemeWidthMethod { Unicode => "unicode", Legacy => "legacy" });
 config_enum!(MouseShiftCapture { False => "false", True => "true", Always => "always", Never => "never" });
 config_enum!(WindowSaveState { Default => "default", Never => "never", Always => "always" });
+config_enum!(WindowCloseTabFocus { Left => "left", Right => "right" });
 config_enum!(OptionAsAlt { False => "false", True => "true", Left => "left", Right => "right" });
 config_enum!(NotifyOnCommandFinish { Never => "never", Unfocused => "unfocused", Always => "always" });
 config_enum!(ClipboardAccess { Allow => "allow", Deny => "deny", Ask => "ask" });
@@ -395,6 +396,7 @@ pub struct Config {
     pub window_height: u32,
     pub window_theme: WindowTheme,
     pub window_save_state: WindowSaveState,
+    pub window_close_tab_focus: WindowCloseTabFocus,
     /// `None` follows macOS Reduce Motion, or enables animations on other GPU backends.
     pub window_animations: Option<bool>,
     pub split_animation_duration: Duration,
@@ -527,6 +529,7 @@ impl Default for Config {
             window_height: 0,
             window_theme: WindowTheme::Auto,
             window_save_state: WindowSaveState::Default,
+            window_close_tab_focus: WindowCloseTabFocus::Right,
             window_animations: None,
             split_animation_duration: Duration::from_millis(100),
             quad_zoom_animation_duration: Duration::from_millis(250),
@@ -767,6 +770,9 @@ impl Config {
             ),
             "window-theme" => set!(window_theme, WindowTheme::parse(value)?),
             "window-save-state" => set!(window_save_state, WindowSaveState::parse(value)?),
+            "window-close-tab-focus" => {
+                set!(window_close_tab_focus, WindowCloseTabFocus::parse(value)?)
+            }
             "window-animations" => set!(window_animations, Some(parse_bool(value)?)),
             "split-animation-duration" => set!(split_animation_duration, parse_duration(value)?),
             "quad-zoom-animation-duration" => {

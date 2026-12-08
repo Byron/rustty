@@ -4246,7 +4246,8 @@ impl App {
         }
         if close {
             self.remember();
-            self.workspace.close_pane(id);
+            self.workspace
+                .close_pane_with_tab_focus(id, self.loaded.config.window_close_tab_focus);
             self.changed();
         }
         let mut changed = false;
@@ -4966,6 +4967,7 @@ impl App {
             }
             Action::CloseSurface | Action::CloseTab | Action::CloseWindow => {
                 self.remember();
+                let close_tab_focus = self.config().window_close_tab_focus;
                 if let Some(index) = self.index(host.id) {
                     let window = &mut self.workspace.windows[index];
                     let tab = window.active_tab;
@@ -4976,12 +4978,10 @@ impl App {
                             let pane = window.tabs[tab].focused;
                             !window.tabs[tab].close(pane)
                         } {
-                            window.tabs.remove(tab);
+                            window.close_tab(tab, close_tab_focus);
                         }
                         if window.tabs.is_empty() {
                             self.workspace.windows.remove(index);
-                        } else {
-                            window.active_tab = tab.min(window.tabs.len() - 1);
                         }
                     }
                 }

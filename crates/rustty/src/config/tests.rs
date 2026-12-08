@@ -2050,6 +2050,7 @@ bell-features = no-system,no-audio,attention
 progress-style = false
 notify-on-command-finish-action = notify
 window-save-state = always
+window-close-tab-focus = left
 copy-on-select = clipboard
 unfocused-split-opacity = 0.85
 quadrant-peek-opacity = 0.60
@@ -2085,6 +2086,7 @@ keybind = cmd+shift+f=toggle_quadrant_zoom
     assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
     let config = loaded.config;
     assert_eq!(config.window_save_state, WindowSaveState::Always);
+    assert_eq!(config.window_close_tab_focus, WindowCloseTabFocus::Left);
     assert_eq!(config.copy_on_select, CopyOnSelect::Clipboard);
     assert_eq!(config.macos_option_as_alt, OptionAsAlt::True);
     assert_eq!(config.cursor_color, Some(TerminalColor::CellForeground));
