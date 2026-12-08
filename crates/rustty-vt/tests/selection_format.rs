@@ -582,6 +582,37 @@ fn html_and_plain_hyperlink_exports_keep_their_existing_formats() {
 }
 
 #[test]
+fn html_hyperlink_export_allows_expected_schemes_and_escapes_uri_bytes() {
+    for (uri, href) in [
+        (
+            b"HTTPS://example.org/caf\xc3\xa9 a\xff\x7f?x=\"1\"&y=<2>".as_slice(),
+            "HTTPS://example.org/caf%C3%A9%20a%FF%7F?x=&quot;1&quot;&amp;y=&lt;2&gt;",
+        ),
+        (b"http://example.org", "http://example.org"),
+        (b"mailto:user@example.org", "mailto:user@example.org"),
+        (b"file://host/path", "file://host/path"),
+        (b"x-custom://example.org", "#"),
+        (b"javascript:", "#"),
+        (b" https://example.org", "#"),
+        (b"//example.org", "#"),
+    ] {
+        let mut terminal = Terminal::new(16, 2, 0);
+        let open = [b"\x1b]8;;".as_slice(), uri, b"\x1b\\"].concat();
+        terminal.feed(&open);
+        terminal.feed(b"link\x1b]8;;\x1b\\ normal");
+        let screen = terminal.screen();
+        let (html, map) = screen.formatter(Format::Html).format_with_map().unwrap();
+        let expected = format!(
+            "<div style=\"font-family: monospace; white-space: pre;\"><a href=\"{href}\">link</a> normal</div>"
+        );
+        assert_eq!(html, expected.as_bytes());
+        assert_eq!(map.len(), html.len());
+        let vt = screen.formatter(Format::Vt).format().unwrap();
+        assert!(vt.starts_with(&open));
+    }
+}
+
+#[test]
 fn terminal_cursor_export_retains_application_shape_and_blink() {
     use rustty_vt::formatter::{Format, TerminalExtra};
     for style in 1..=6 {
