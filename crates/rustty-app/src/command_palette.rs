@@ -422,6 +422,7 @@ fn actions() -> Vec<(&'static str, Action)> {
             Action::SetWindowTheme(Some(rustty::config::WindowTheme::Dark)),
         ),
         ("Toggle Quick Terminal", Action::ToggleQuickTerminal),
+        ("Toggle Background Opacity", Action::ToggleBackgroundOpacity),
         ("Toggle Outliner", Action::ToggleOutliner),
         ("Toggle Pin", Action::TogglePin),
         ("Undo Layout Change", Action::Undo),

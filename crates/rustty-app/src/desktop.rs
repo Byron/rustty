@@ -978,6 +978,7 @@ struct Host {
     #[cfg(target_os = "macos")]
     progress: native_progress::NativeProgressLayers,
     visible: bool,
+    background_opaque: bool,
     quick_used: bool,
     occluded: bool,
     deadline: Option<Instant>,
@@ -2831,6 +2832,7 @@ impl App {
             #[cfg(target_os = "macos")]
             progress: native_progress::NativeProgressLayers::default(),
             visible: !quick,
+            background_opaque: false,
             quick_used: false,
             occluded: false,
             deadline: None,
@@ -5026,6 +5028,10 @@ impl App {
                     }
                 }
             }
+            Action::ToggleBackgroundOpacity => {
+                host.background_opaque = !host.background_opaque;
+                host.repaint();
+            }
             Action::ToggleFullscreen => {
                 if self.background_smoke {
                     return false;
@@ -6643,7 +6649,10 @@ impl App {
             return Ok(());
         };
         self.validate_hints(host);
-        let config = self.window_config(host.id).clone();
+        let mut config = self.window_config(host.id).clone();
+        if host.background_opaque {
+            config.background_opacity = 1.0;
+        }
         let now = Instant::now();
         let animations_enabled = config.window_animations.unwrap_or_else(|| {
             #[cfg(target_os = "macos")]

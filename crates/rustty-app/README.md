@@ -347,6 +347,10 @@ to copy to both, or `none` to disable copying on selection.
 Closing the active tab focuses its right neighbor by default. Set
 `window-close-tab-focus = left` to prefer the left neighbor.
 
+The `toggle_background_opacity` keybinding action switches the active window
+between a fully opaque background and its configured opacity. The command
+palette also lists it as **Toggle Background Opacity**.
+
 Rustty loads its own configuration when present, otherwise Ghostty Local settings,
 then stable Ghostty settings. `rustty --config-info` reports the selected files.
 Own settings can be stored in `~/.config/rustty/rustty.txt` or

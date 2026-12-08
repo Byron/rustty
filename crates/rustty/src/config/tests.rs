@@ -2234,6 +2234,18 @@ fn stream_deck_commands_are_bindable_and_reject_unknown_arguments() {
 }
 
 #[test]
+fn background_opacity_toggle_is_available_as_a_keybinding() {
+    let home = TestHome::new();
+    home.own("keybind=ctrl+o=toggle_background_opacity\n");
+    let loaded = home.loader.load();
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    assert_eq!(
+        action(&loaded.config, "ctrl+o"),
+        Some(Action::ToggleBackgroundOpacity)
+    );
+}
+
+#[test]
 fn keybind_sequences_prefix_replacement_chains_and_tables() {
     let home = TestHome::new();
     home.own("keybind=clear\nkeybind=ctrl+a=new_tab\nkeybind=ctrl+a>n=new_window\nkeybind=ctrl+a>t=new_tab\nkeybind=chain=toggle_fullscreen\nkeybind=tools/ctrl+b=new_tab\nkeybind=tools/\n");
