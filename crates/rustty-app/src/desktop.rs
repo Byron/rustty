@@ -1848,6 +1848,10 @@ pub fn run() -> Result<()> {
         },
         ..Default::default()
     };
+    #[cfg(target_os = "macos")]
+    if !loaded.config.window_vsync {
+        gpu_config.surface.present_mode = wgpu::PresentMode::AutoNoVsync;
+    }
     #[cfg(target_os = "windows")]
     if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut gpu_config.wgpu_setup {
         // An HWND swapchain is opaque even for a transparent Winit window.
@@ -5465,6 +5469,8 @@ impl App {
     fn reload_config(&mut self, mut host: Option<&mut Host>) {
         self.cancel_theme_preview(host.as_deref_mut());
         let previous_renderer = self.loaded.config.renderer;
+        #[cfg(target_os = "macos")]
+        let previous_vsync = self.loaded.config.window_vsync;
         self.loaded = self
             .appearance
             .load(&self.config_loader, &self.config_args, None);
@@ -5482,6 +5488,11 @@ impl App {
         if self.loaded.config.renderer != previous_renderer {
             self.errors
                 .push("Restart Rustty to apply the renderer setting.".into());
+        }
+        #[cfg(target_os = "macos")]
+        if self.loaded.config.window_vsync != previous_vsync {
+            self.errors
+                .push("Restart Rustty to apply window-vsync.".into());
         }
         self.failed_panes.clear();
         self.context

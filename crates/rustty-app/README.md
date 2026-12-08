@@ -340,6 +340,11 @@ For development, use `cargo run -p rustty-app --bin rustty`. Build the debug bun
 first (`nu crates/rustty-app/build.nu`) to make themes, terminfo and shell integration
 available to development sessions. Ordinary Cargo builds do not require Zig.
 
+On macOS, `window-vsync` defaults to `true` and synchronizes presentation to the
+display. `window-vsync = false` allows frames to present sooner. This can cause
+tearing and increase GPU use during continuous updates. Restart Rustty to apply
+the setting, or launch it with `--window-vsync=false` to try it for one run.
+
 On macOS, `copy-on-select` defaults to `primary`, which copies into Rustty’s
 selection pasteboard. Use `clipboard` to copy to the system clipboard, `both`
 to copy to both, or `none` to disable copying on selection.
@@ -951,7 +956,9 @@ done
 
 `key-latency.json` records the monitor and refresh rate, per-key latency from
 Rustty's keyboard handler to Metal's first presentation containing the echo,
-and draw and presentation counts. A stale draw acquires a drawable after a key
+the Metal layer's display synchronization setting, and draw and presentation
+counts. Pass `--window-vsync=false` to sample unsynchronized presentation.
+A stale draw acquires a drawable after a key
 arrives while still using the preceding terminal contents. The report also
 counts keys whose stale draw reached the display before the echo.
 

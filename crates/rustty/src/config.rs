@@ -344,6 +344,8 @@ impl Theme {
 pub struct Config {
     /// Select the rendering backend when the app starts.
     pub renderer: Renderer,
+    /// Synchronize macOS window presentation with the display at startup.
+    pub window_vsync: bool,
     pub font_family: Vec<String>,
     pub font_family_bold: Vec<String>,
     pub font_family_italic: Vec<String>,
@@ -475,6 +477,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             renderer: Renderer::Auto,
+            window_vsync: true,
             font_family: vec![],
             font_family_bold: vec![],
             font_family_italic: vec![],
@@ -663,6 +666,7 @@ impl Config {
         }
         match entry.key.as_str() {
             "renderer" => set!(renderer, Renderer::parse(value)?),
+            "window-vsync" => set!(window_vsync, parse_bool(value)?),
             "font-family" => append_or_clear(&mut self.font_family, value),
             "font-family-bold" => append_or_clear(&mut self.font_family_bold, value),
             "font-family-italic" => append_or_clear(&mut self.font_family_italic, value),

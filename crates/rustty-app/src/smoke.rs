@@ -296,8 +296,10 @@ impl Smoke {
         let outliner = std::env::var_os("RUSTTY_SMOKE_OUTLINER").is_some();
         if timing || cursor_benchmark || key_latency {
             let renderer = loaded.config.renderer;
+            let window_vsync = loaded.config.window_vsync;
             loaded.config = Config::default();
             loaded.config.renderer = renderer;
+            loaded.config.window_vsync = window_vsync;
             loaded.diagnostics.clear();
             loaded.config.font_family = vec![if cfg!(target_os = "windows") {
                 "Consolas".into()

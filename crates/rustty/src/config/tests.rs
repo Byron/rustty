@@ -1062,6 +1062,29 @@ fn renderer_selection_defaults_to_auto_and_validates_file_and_cli_values() {
 }
 
 #[test]
+fn window_vsync_defaults_on_and_respects_config_precedence() {
+    let home = TestHome::new();
+    assert!(home.loader.load().config.window_vsync);
+
+    home.local("window-vsync=false\n");
+    let inherited = home.loader.load();
+    assert!(inherited.diagnostics.is_empty());
+    assert!(!inherited.config.window_vsync);
+
+    home.own("window-vsync=true\n");
+    assert!(home.loader.load().config.window_vsync);
+    let immediate = home.loader.load_with_args(&args(&["--window-vsync=false"]));
+    assert!(immediate.diagnostics.is_empty());
+    assert!(!immediate.config.window_vsync);
+
+    let reset = home
+        .loader
+        .load_with_args(&args(&["--window-vsync=false", "--window-vsync="]));
+    assert!(reset.diagnostics.is_empty());
+    assert!(reset.config.window_vsync);
+}
+
+#[test]
 fn grapheme_width_method_loads_ghostty_policy_and_defaults_to_unicode() {
     let home = TestHome::new();
     for (value, expected) in [
