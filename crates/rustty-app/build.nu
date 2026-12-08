@@ -66,6 +66,21 @@ def main [
     }
     do --capture-errors { ^iconutil -c icns $iconset -o ($resources | path join Rustty.icns) }
     do --capture-errors { ^plutil -lint ($contents | path join Info.plist) }
+    # Finder normalizes file names when copying an app. Preserve supplementary Unicode characters.
+    do --capture-errors {
+        ^/usr/bin/ruby -e '
+            paths = Dir.glob(File.join(ARGV[0], "**", "*"), File::FNM_DOTMATCH)
+            paths.sort_by { |path| -path.count("/") }.each do |path|
+              name = File.basename(path)
+              normalized = name.unicode_normalize(:nfd)
+              next if name == normalized
+              dir = File.dirname(path)
+              temporary = File.join(dir, ".nfd-rename.#{$$}")
+              File.rename(path, temporary)
+              File.rename(temporary, File.join(dir, normalized))
+            end
+        ' $resources
+    }
     do --capture-errors { ^codesign --force --sign $sign ($contents | path join MacOS tmuxx) }
     do --capture-errors { ^codesign --force --sign $sign $app }
     do --capture-errors { ^codesign --verify --strict $app }
