@@ -31,13 +31,15 @@ Resource provenance:
   The build extracts only the x64 runtime and includes `ConPTY-LICENSE.txt`.
   Source: <https://github.com/microsoft/terminal>; the runtime preserves VT
   byte ordering required by application-controlled synchronized redraws.
-- `themes/` is the unmodified Ghostty-format export of iTerm2-Color-Schemes
-  release `release-20261026-153024-27cbbb5`, as pinned in `build.zig.zon`.
-  Source archive: <https://deps.files.ghostty.org/ghostty-themes-release-20261026-153024-27cbbb5.tgz>.
-  Archive SHA-256: `38bb80d98456677bad9a78a76e83a1e4851e88900aec93af74c6251ca32b78a0`.
-  Verified Zig package hash: `N-V-__8AAIs9BgCF_swp81fS2tAWIJytW8NCUa6EbSOygPE3`.
+- `themes/` contains the Ghostty-format export of iTerm2-Color-Schemes
+  release `release-20261204-190047-9ad0646`, as pinned in `build.zig.zon`.
+  Source archive: <https://deps.files.ghostty.org/ghostty-themes-release-20261204-190047-9ad0646.tgz>.
+  Archive SHA-256: `db51c8d59415c0f132eb8681c94714d56ae1aef09b88c0163f0ab05f04257b90`.
+  Verified Zig package hash: `N-V-__8AAFUCCQBGdtWZXuZGHrEG2msdvZpadw2u4ZHhcADE`.
   Its MIT license is retained in `iTerm2-Color-Schemes-LICENSE.txt`, fetched from
-  <https://github.com/mbadolato/iTerm2-Color-Schemes/blob/27cbbb5/LICENSE>.
+  <https://github.com/mbadolato/iTerm2-Color-Schemes/blob/9ad0646/LICENSE>.
+  Three theme filenames replace `: ` with ` - ` for Windows checkout. Both
+  names resolve to the same bundled theme, and the palette files are byte-exact.
 - `ghostty.terminfo` is a source snapshot of `src/terminfo/ghostty.zig`, last
   changed in `69b9abf09ebad2b11a6850a28271676f6bfeb108`, encoded as documented by
   `src/terminfo/Source.zig`. It retains the `xterm-ghostty` name for protocol

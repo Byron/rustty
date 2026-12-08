@@ -1544,6 +1544,22 @@ fn theme_uses_selected_family_then_bundle_and_switches_with_appearance() {
 }
 
 #[test]
+fn bundled_themes_accept_upstream_names_with_colons() {
+    let home = TestHome::new();
+    let dir = home.loader.resources_dir.as_ref().unwrap().join("themes");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("Analog Heartbeat - Phosphor"),
+        "background=#010203\n",
+    )
+    .unwrap();
+    home.own("theme = Analog Heartbeat: Phosphor\n");
+    let loaded = home.loader.load();
+    assert!(loaded.diagnostics.is_empty());
+    assert_eq!(loaded.config.background, Rgb::new(1, 2, 3));
+}
+
+#[test]
 fn bad_theme_reports_diagnostic_but_keeps_explicit_settings() {
     let home = TestHome::new();
     home.own("theme=../traversal\nfont-size=18\n");

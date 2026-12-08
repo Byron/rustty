@@ -1572,10 +1572,17 @@ impl ConfigLoader {
         if name.is_empty() || name.contains(['/', '\\']) {
             return None;
         }
-        self.theme_dirs(family)
-            .into_iter()
-            .map(|(dir, _)| dir.join(name))
-            .find(|path| present(path))
+        self.theme_dirs(family).into_iter().find_map(|(dir, user)| {
+            let path = dir.join(name);
+            if present(&path) {
+                Some(path)
+            } else if !user && name.contains(": ") {
+                let portable = dir.join(name.replace(": ", " - "));
+                present(&portable).then_some(portable)
+            } else {
+                None
+            }
+        })
     }
 }
 
