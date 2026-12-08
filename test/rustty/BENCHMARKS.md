@@ -57,6 +57,19 @@ cargo bench --offline -p rustty-vt --bench primitives -- rustty/print/chinese
 cargo bench --offline -p rustty-vt --bench primitives -- --test
 ```
 
+The `scrollback-search` example searches each byte prefix of a needle in a
+prepared terminal. Pass a JSON file with `data` pointing to the saved VT corpus
+and `mode` set to `noop`, `typing`, or `report`. The dimensions default to
+120 columns by 80 rows, `max_scrollback` defaults to 50,000,000 bytes, and
+`needle` defaults to `error`. Set `compress` to `true` to compress history
+before timing. The example reports counts in both search modes and separates
+feed timings in `report` mode. Corpus loading and compression stay outside
+the timed region.
+
+```sh
+cargo run --release --offline -p rustty-vt --example scrollback-search -- config.json
+```
+
 ## Final checkpoint
 
 The retained core is `90930fa13` (step 49). The later wide-store, temporary-text

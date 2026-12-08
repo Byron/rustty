@@ -60,6 +60,11 @@ path = "../../test/rustty/scrollback-compression.rs"
 name = "history-access"
 path = "../../test/rustty/history-access.rs"
 
+[[example]]
+name = "scrollback-search"
+path = "../../test/rustty/scrollback-search.rs"
+test = true
+
 [[bench]]
 name = "primitives"
 harness = false
