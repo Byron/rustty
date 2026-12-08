@@ -2674,6 +2674,30 @@ impl Screen {
         }
     }
 
+    /// Disconnect the rows on either side of an absolute row boundary.
+    pub(crate) fn sever_wrap_at(&mut self, lower: usize) {
+        if lower > 0 && self.physical_row(lower - 1).wrapped {
+            let (index, row) = self.locate(lower - 1);
+            let page = &mut self.pages.pages[index];
+            page.headers[row].set(RowHeader::WRAPPED, false);
+            let end = page.slot(row, usize::from(page.columns) - 1) + 1;
+            let start = page.slot(row, 0);
+            for cell in page.cells[start..end].iter_mut().rev() {
+                if !cell.spacer_head() {
+                    break;
+                }
+                cell.set_spacer_head(false);
+            }
+            page.mark_dirty(row);
+        }
+        if lower < self.pages.total_rows() && self.physical_row(lower).wrap_continuation {
+            let (index, row) = self.locate(lower);
+            let page = &mut self.pages.pages[index];
+            page.headers[row].set(RowHeader::CONTINUATION, false);
+            page.mark_dirty(row);
+        }
+    }
+
     pub(crate) fn cursor_reset_wrap(&mut self) {
         self.cursor.pending_wrap = false;
         let y = self.cursor.row;

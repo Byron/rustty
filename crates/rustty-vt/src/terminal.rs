@@ -2371,6 +2371,9 @@ impl Terminal {
                     .erase_row_cells(m.bottom, m.left, m.right + 1, bg, false);
             }
         }
+        if full && !shift_history && !self.tmux_graphics {
+            self.sever_shifted_wraps(m.bottom + 1 - count);
+        }
         self.clamp_cursor();
         // Full-row shifts renewed resources; retain the repeated hyperlink admission.
         if !full || self.screen().cursor.hyperlink.is_some() {
@@ -2383,11 +2386,12 @@ impl Terminal {
         self.ensure_active_columns();
         let m = self.margins;
         let cols = self.cols as usize;
+        let full = m.left == 0 && m.right == cols - 1;
         let count = count.max(1).min(m.bottom - m.top + 1);
         let bg = self.screen().cursor.style.background;
         self.prepare_row_shift();
         for _ in 0..count {
-            if m.left == 0 && m.right == cols - 1 {
+            if full {
                 let screen = self.screen_mut();
                 let blank = screen.next_row_id();
                 let pins = (m.top..=m.bottom)
@@ -2411,6 +2415,9 @@ impl Terminal {
                 self.screen_mut()
                     .erase_row_cells(m.top, m.left, m.right + 1, bg, false);
             }
+        }
+        if full && !self.tmux_graphics {
+            self.sever_shifted_wraps(m.top + count);
         }
         self.clamp_cursor();
         self.changed();
@@ -2443,10 +2450,20 @@ impl Terminal {
                 screen.history_len() + m.top,
                 screen.history_len() + m.bottom,
             );
+            if !self.tmux_graphics {
+                return;
+            }
         }
         for y in m.top..=m.bottom {
             self.screen_mut()
                 .prepare_row_shift(y, m.left, m.right, right_edge);
+        }
+    }
+
+    fn sever_shifted_wraps(&mut self, split: usize) {
+        let history = self.screen().history_len();
+        for boundary in [self.margins.top, split, self.margins.bottom + 1] {
+            self.screen_mut().sever_wrap_at(history + boundary);
         }
     }
 

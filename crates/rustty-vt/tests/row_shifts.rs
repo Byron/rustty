@@ -121,15 +121,26 @@ fn index_scrolling_moves_pins_and_clamps_erased_page_start() {
 }
 
 #[test]
-fn full_width_line_shifts_detach_wrapped_rows() {
-    for command in ["\x1b[L", "\x1b[M", "\x1b[T", "\x1b[2;4r\x1b[S"] {
+fn full_width_line_shifts_keep_wraps_between_rows_that_move_together() {
+    let down = [(false, false), (true, false), (true, true), (false, true)];
+    for (command, expected) in [
+        ("\x1b[L", down),
+        (
+            "\x1b[M",
+            [(true, false), (false, true), (false, false), (false, false)],
+        ),
+        ("\x1b[T", down),
+        ("\x1b[2;4r\x1b[S", [(false, false); 4]),
+    ] {
         let mut terminal = Terminal::new(8, 4, 10);
         terminal.feed(b"abcdefghijklmnopqr\r\nlast\x1b[H");
         terminal.feed(command.as_bytes());
-        let start = usize::from(command.contains('r'));
-        for row in terminal.screen().rows().skip(start) {
-            assert!(!row.wrapped && !row.wrap_continuation, "{command:?}");
-        }
+        let wraps: Vec<_> = terminal
+            .screen()
+            .rows()
+            .map(|row| (row.wrapped, row.wrap_continuation))
+            .collect();
+        assert_eq!(wraps, expected, "{command:?}");
     }
     let mut terminal = Terminal::new(8, 4, 10);
     terminal.feed(b"abcdefghijklmnopqr\r\nlast\x1b[S");
@@ -149,7 +160,7 @@ fn scroll_up_without_history_preserves_pins_and_detaches_partial_regions() {
         assert!(screen.history().next().is_none());
         assert_eq!(screen.resolve(tracked), screen.point(0, 2));
         assert_eq!(&*screen.cell_text(screen.row(0), 2), "k");
-        assert_eq!(screen.row(0).wrapped, bottom == 4);
+        assert!(screen.row(0).wrapped);
         assert_eq!(screen.row(0).wrap_continuation, bottom == 4);
         assert_eq!(
             &*screen.cell_text(screen.row(3), 0),
@@ -183,8 +194,12 @@ fn partial_width_line_shifts_preserve_row_wrap_metadata() {
 #[test]
 fn moving_rows_removes_orphaned_wide_wrap_padding() {
     let mut terminal = Terminal::new(8, 4, 10);
-    terminal.feed("\x1b[8G界\x1b[T".as_bytes());
-    assert!(!terminal.screen().row(1).cells[7].spacer_head());
+    terminal.feed("\x1b[8G界".as_bytes());
+    let mut whole = terminal.clone();
+    whole.feed(b"\x1b[T");
+    assert!(whole.screen().row(1).cells[7].spacer_head());
+    terminal.feed(b"\x1b[2;4r\x1b[T");
+    assert!(!terminal.screen().row(0).cells[7].spacer_head());
     assert_eq!(
         &*terminal.screen().cell_text(terminal.screen().row(2), 0),
         "界"
