@@ -687,11 +687,7 @@ impl State {
                 event.operations.protocol_value(),
             ),
             self.drop.client_id,
-            if changed_mimes || is_drop {
-                &self.drop.offered.as_ref().unwrap().payload
-            } else {
-                b""
-            },
+            &self.drop.offered.as_ref().unwrap().payload,
             false,
             false,
         )
