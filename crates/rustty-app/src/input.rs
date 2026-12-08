@@ -87,6 +87,7 @@ impl ScrollAccumulator {
 pub struct SelectionDrag {
     point: vt::GridPoint,
     position: egui::Pos2,
+    press_position: egui::Pos2,
     begun: bool,
     pub deadline: Option<Instant>,
 }
@@ -96,6 +97,7 @@ impl SelectionDrag {
         Self {
             point,
             position,
+            press_position: position,
             begun: false,
             deadline: None,
         }
@@ -112,6 +114,7 @@ impl SelectionDrag {
         now: Instant,
     ) -> bool {
         use vt::selection_gesture::{Autoscroll, Behavior, Drag};
+        const DRAG_THRESHOLD: f32 = 6.0;
         const INTERVAL: Duration = Duration::from_millis(15);
 
         let [col, row] = pointer.viewport;
@@ -129,9 +132,9 @@ impl SelectionDrag {
             terminal.screen_mut().selection = None;
             return false;
         };
-        // AppKit/Winit repeats the pointer position before button release.
-        // Content moving beneath the pointer does begin/extend a selection.
-        self.begun |= self.position != position || self.point != point;
+        // A stationary pointer can also start selecting when content scrolls beneath it.
+        self.begun |= self.press_position.distance_sq(position) >= DRAG_THRESHOLD * DRAG_THRESHOLD
+            || (self.position == position && self.point != point);
         self.position = position;
         self.point = point;
         if !self.begun {
@@ -1203,9 +1206,9 @@ mod tests {
     }
 
     #[test]
-    fn selection_requires_pointer_movement_and_can_select_one_cell() {
+    fn selection_requires_six_logical_pixels_and_can_select_one_cell() {
         let mut terminal = vt::Terminal::new(20, 3, 100);
-        let press = egui::pos2(25.0, 30.0);
+        let press = egui::pos2(28.0, 30.0);
         let (mut drag, mut gesture) = begin_selection_drag(
             &mut terminal,
             [2, 1],
@@ -1214,16 +1217,27 @@ mod tests {
         );
         let anchor = gesture.anchor(&terminal).unwrap();
         let now = Instant::now();
-        // Winit's repeated mouseUp position is a click, without a drag.
-        assert!(drag.refresh(
-            &mut terminal,
-            &mut gesture,
-            press,
-            selection_pointer([2, 1], press),
-            now,
-        ));
-        assert!(terminal.screen().selection.is_none());
-        let within_cell = egui::pos2(26.0, 30.0);
+        // A tiny move across a cell boundary can be repeated before mouse-up.
+        for (x, y, col) in [
+            (28.0, 30.0, 2),
+            (29.0, 30.0, 2),
+            (30.0, 30.0, 3),
+            (30.0, 30.0, 3),
+            (33.0, 30.0, 3),
+            (28.0, 35.0, 2),
+        ] {
+            let position = egui::pos2(x, y);
+            assert!(drag.refresh(
+                &mut terminal,
+                &mut gesture,
+                position,
+                selection_pointer([col, 1], position),
+                now,
+            ));
+            assert!(terminal.screen().selection_text().is_none());
+            assert!(drag.deadline.is_none());
+        }
+        let within_cell = egui::pos2(28.0, 36.0);
         for (position, viewport, rectangular) in [
             (within_cell, [2, 1], false),
             (within_cell, [2, 1], false),
