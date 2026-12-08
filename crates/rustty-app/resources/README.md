@@ -41,7 +41,7 @@ Resource provenance:
   Three theme filenames replace `: ` with ` - ` for Windows checkout. Both
   names resolve to the same bundled theme, and the palette files are byte-exact.
 - `ghostty.terminfo` is a source snapshot of `src/terminfo/ghostty.zig`, last
-  changed in `69b9abf09ebad2b11a6850a28271676f6bfeb108`, encoded as documented by
+  changed in `358818ebddb9e4d0bcfb16fb2d3f559cb7c70257`, encoded as documented by
   `src/terminfo/Source.zig`. It retains the `xterm-ghostty` name for protocol
   compatibility. The build uses the system `tic` and does not require Zig.
 - Shell integration is copied directly from `src/shell-integration`, including
