@@ -4,7 +4,7 @@ const vt = @import("ghostty-vt");
 const dnd = vt.kitty.dnd;
 const Allocator = std.mem.Allocator;
 
-const Item = struct { mime: []const u8, data: []const u8 };
+pub const Item = struct { mime: []const u8, data: []const u8 };
 pub const Operation = struct {
     action: []const u8 = "observe",
     cell_x: u32 = 0,
@@ -30,12 +30,13 @@ pub const State = struct {
     items: ?[]const Item,
 };
 
-pub fn run(alloc: Allocator, t: *vt.Terminal, writer: *std.Io.Writer, op: Operation) !?State {
+pub fn run(alloc: Allocator, t: *vt.Terminal, writer: *std.Io.Writer, held: *[]const Item, op: Operation) !?State {
     const action = std.meta.stringToEnum(enum { observe, move, leave, drop }, op.action) orelse
         return error.UnsupportedDndOperation;
     if (op.operations > 3) return error.InvalidDndOperations;
-    if (t.kitty_dnd) |state| {
-        const ev: dnd.State.MoveEvent = .{
+    if (t.kitty_dnd) |state| if (state.drop.registered) {
+        const target = &state.drop;
+        const ev: dnd.MoveEvent = .{
             .cell_x = op.cell_x,
             .cell_y = op.cell_y,
             .pixel_x = op.pixel_x,
@@ -44,26 +45,40 @@ pub fn run(alloc: Allocator, t: *vt.Terminal, writer: *std.Io.Writer, op: Operat
         };
         switch (action) {
             .observe => {},
-            .leave => try state.dragLeave(alloc, writer),
+            .leave => try target.dragLeave(t.gpa(), writer),
             .move => {
                 const mimes = try alloc.alloc([]const u8, op.mimes.len);
                 for (op.mimes, mimes) |source, *destination| destination.* = try decode(alloc, source);
-                try state.dragMove(alloc, writer, ev, mimes);
+                _ = try target.dragMove(t.gpa(), writer, ev, mimes);
             },
             .drop => {
-                const items = try alloc.alloc(dnd.Item, op.items.len);
-                for (op.items, items) |source, *destination| destination.* = .{
-                    .mime = try decode(alloc, source.mime),
-                    .data = try decode(alloc, source.data),
-                };
-                try state.dragDrop(alloc, writer, ev, items);
+                const items = try alloc.alloc(Item, op.items.len);
+                const mimes = try alloc.alloc([]const u8, items.len);
+                for (op.items, items, mimes) |source, *item, *mime| {
+                    item.* = .{
+                        .mime = try decode(alloc, source.mime),
+                        .data = try decode(alloc, source.data),
+                    };
+                    mime.* = item.mime;
+                }
+                _ = try target.dragDrop(t.gpa(), writer, ev, mimes);
+                held.* = items;
             },
         }
-    }
-    return observe(alloc, t);
+    };
+    return observe(alloc, t, held.*);
 }
 
-pub fn observe(alloc: Allocator, t: *const vt.Terminal) !?State {
+pub fn serve(t: *vt.Terminal, writer: *std.Io.Writer, items: []const Item) !void {
+    const target = &t.kitty_dnd.?.drop;
+    var request = target.request();
+    while (request) |pending| {
+        try target.respondData(writer, pending.id, items[pending.mime_index].data);
+        request = try target.respondEnd(writer, pending.id);
+    }
+}
+
+pub fn observe(alloc: Allocator, t: *const vt.Terminal, held: []const Item) !?State {
     const state = t.kitty_dnd orelse return null;
     const drop = state.drop;
     const offered: ?[]const []const u8 = if (drop.offered) |value| result: {
@@ -71,9 +86,9 @@ pub fn observe(alloc: Allocator, t: *const vt.Terminal) !?State {
         for (value.mimes, mimes) |source, *destination| destination.* = try encode(alloc, source);
         break :result mimes;
     } else null;
-    const items: ?[]const Item = if (drop.items) |value| result: {
-        const items = try alloc.alloc(Item, value.len);
-        for (value, items) |source, *destination| destination.* = .{
+    const items: ?[]const Item = if (drop.dropped) result: {
+        const items = try alloc.alloc(Item, held.len);
+        for (held, items) |source, *destination| destination.* = .{
             .mime = try encode(alloc, source.mime),
             .data = try encode(alloc, source.data),
         };
@@ -86,7 +101,7 @@ pub fn observe(alloc: Allocator, t: *const vt.Terminal) !?State {
         .hovered = drop.hovered,
         .dropped = drop.dropped,
         .accepted = drop.accepted,
-        .client_accepted = state.clientAccepted(),
+        .client_accepted = drop.clientAccepted(),
         .accept_in_progress = drop.accept_in_progress,
         .accepted_mimes = try encode(alloc, drop.accepted_mimes.items),
         .offered = offered,

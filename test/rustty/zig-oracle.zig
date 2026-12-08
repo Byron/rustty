@@ -321,6 +321,7 @@ const Context = struct {
     clipboard_write_limit: usize,
     host: DecodedHost,
     dnd_events: bool,
+    dnd_items: []const dnd_adapter.Item = &.{},
 
     fn append(kind: []const u8, bytes: []const u8) void {
         const self = current.?;
@@ -342,11 +343,27 @@ const Context = struct {
     fn bell(_: *vt.TerminalStream.Handler) void {
         append("bell", "");
     }
-    fn dragAndDrop(handler: *vt.TerminalStream.Handler, value: vt.kitty.dnd.Event) void {
+    fn drop(handler: *vt.TerminalStream.Handler, value: @TypeOf(vt.kitty.dnd.dropEvent(null, .concluded_none).?)) void {
+        const self = current.?;
+        const name = switch (value) {
+            .registration, .acceptance => @tagName(value),
+            .concluded => @tagName(vt.kitty.dnd.Event.concluded(switch (value.concluded) {
+                .none => .none,
+                .copy => .copy,
+                .move => .move,
+            })),
+            .data_request => {
+                var buffer: [4096]u8 = undefined;
+                var output = handler.ptyWriter(&buffer);
+                dnd_adapter.serve(handler.terminal, &output.writer, self.dnd_items) catch @panic("oracle drop data failed");
+                output.writer.flush() catch @panic("oracle drop write failed");
+                return;
+            },
+        };
         record(.{
             .kind = "dnd",
-            .data = encoded(@tagName(value)),
-            .dnd_state = dnd_adapter.observe(current.?.alloc, handler.terminal) catch @panic("oracle allocation failed"),
+            .data = encoded(name),
+            .dnd_state = dnd_adapter.observe(self.alloc, handler.terminal, self.dnd_items) catch @panic("oracle allocation failed"),
         });
     }
     fn title(h: *vt.TerminalStream.Handler) void {
@@ -606,7 +623,7 @@ fn execute(alloc: Allocator, io: std.Io, request: Request) !Response {
         } else if (std.mem.eql(u8, op.op, "dnd")) {
             var output: std.Io.Writer.Allocating = .init(alloc);
             defer output.deinit();
-            const state = try dnd_adapter.run(alloc, &t, &output.writer, op.dnd orelse return error.MissingDndOperation);
+            const state = try dnd_adapter.run(alloc, &t, &output.writer, &ctx.dnd_items, op.dnd orelse return error.MissingDndOperation);
             if (output.written().len > 0) Context.append("write", output.written());
             try dnd_results.append(alloc, state);
         } else if (std.mem.eql(u8, op.op, "write")) {
@@ -797,7 +814,7 @@ fn terminalStream(alloc: Allocator, terminal: *vt.Terminal) vt.TerminalStream {
     result.handler.effects.pwd_changed = Context.pwd;
     result.handler.effects.desktop_notification = Context.notification;
     result.handler.effects.progress_report = Context.progress;
-    result.handler.effects.drag_and_drop = if (current.?.dnd_events) Context.dragAndDrop else null;
+    result.handler.effects.drop = if (current.?.dnd_events) Context.drop else null;
     configureClipboard(&result);
     configureHost(&result);
     return result;
