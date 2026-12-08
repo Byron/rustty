@@ -894,10 +894,42 @@ impl Page {
         self.cells.swap(a, b);
     }
 
-    pub fn move_cells(&mut self, source: usize, destination: usize, len: usize, background: Color) {
-        for i in 0..len {
-            self.clear_cell(destination + i, background);
-            self.swap_cells(source + i, destination + i);
+    pub fn move_cells(
+        &mut self,
+        source_row: usize,
+        destination_row: usize,
+        columns: Range<usize>,
+        background: Color,
+    ) {
+        debug_assert_ne!(source_row, destination_row);
+        let source = self.slot(source_row, columns.start);
+        let destination = self.slot(destination_row, columns.start);
+        let len = columns.len();
+        let offset_resources = RowHeader::GRAPHEME | RowHeader::HYPERLINK | RowHeader::TEXT_SPANS;
+        let source_header = self.headers[source_row];
+        let destination_header = self.headers[destination_row];
+        if !source_header.has(offset_resources | RowHeader::PLACEHOLDER)
+            && !destination_header.has(offset_resources)
+        {
+            // Style IDs move with the cells. Only the overwritten references are lost.
+            if destination_header.has(RowHeader::STYLED) {
+                for cell in &self.cells[destination..destination + len] {
+                    self.styles.release(cell.style_id());
+                }
+            }
+            self.cells.copy_within(source..source + len, destination);
+            self.cells[source..source + len].fill(Cell::blank(background));
+            self.headers[destination_row].set(
+                RowHeader::STYLED,
+                source_header.has(RowHeader::STYLED) || destination_header.has(RowHeader::STYLED),
+            );
+            self.mark_row(destination_row);
+        } else {
+            for i in 0..len {
+                self.clear_cell(destination + i, background);
+                self.swap_cells(source + i, destination + i);
+                self.mark_cell(destination_row, self.cells[destination + i]);
+            }
         }
     }
 
@@ -1120,6 +1152,52 @@ impl Page {
 }
 
 #[cfg(test)]
+#[test]
+fn moving_styled_cells_transfers_only_the_source_references() {
+    let mut page = Page::new(
+        PageCapacity {
+            cols: 8,
+            rows: 2,
+            ..PageCapacity::STANDARD
+        },
+        2,
+        0,
+    );
+    let bold = page
+        .styles
+        .acquire(Style {
+            bold: true,
+            ..Style::default()
+        })
+        .unwrap();
+    let italic = page
+        .styles
+        .acquire(Style {
+            italic: true,
+            ..Style::default()
+        })
+        .unwrap();
+    for (row, style, text) in [(0, bold, 'A'), (1, italic, 'B')] {
+        page.styles.retain_many(style, 3);
+        for col in 2..6 {
+            let slot = page.slot(row, col);
+            page.cells[slot].set_style_id(style);
+            page.cells[slot].set_codepoint(Some(text));
+            page.mark_cell(row, page.cells[slot]);
+        }
+    }
+    page.move_cells(0, 1, 3..6, Color::Indexed(4));
+    assert_eq!(page.styles.reference_count(bold), 4);
+    assert_eq!(page.styles.reference_count(italic), 1);
+    assert!(page.row(1).style(2).italic);
+    for col in 3..6 {
+        assert_eq!(page.row(0).style(col).background, Color::Indexed(4));
+        assert_eq!(page.row(1).cells[col].codepoint(), Some('A'));
+        assert!(page.row(1).style(col).bold);
+    }
+}
+
+#[cfg(test)]
 mod text_span_tests {
     use super::*;
 
@@ -1172,9 +1250,7 @@ mod text_span_tests {
         let revision = page.row(0).revision();
         page.rotate_rows(0..3, true);
         assert_eq!(page.row(2).text(2).as_str(), "content");
-        let source = page.slot(2, 2);
-        let destination = page.slot(1, 2);
-        page.move_cells(source, destination, 3, Color::Default);
+        page.move_cells(2, 1, 2..5, Color::Default);
         page.repair_wide(2, Color::Default);
         page.repair_wide(1, Color::Default);
         page.rebuild(Some(PageResource::Graphemes)).unwrap();

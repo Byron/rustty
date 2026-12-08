@@ -2571,12 +2571,7 @@ impl Screen {
         self.tmux_capture_write(destination, end);
         if si == di {
             let page = &mut self.pages.pages[si];
-            let src = page.slot(sr, start);
-            let dst = page.slot(dr, start);
-            page.move_cells(src, dst, end - start, background);
-            for slot in dst..dst + end - start {
-                page.mark_cell(dr, page.cells[slot]);
-            }
+            page.move_cells(sr, dr, start..end, background);
             page.mark_row(sr);
             page.repair_wide(sr, background);
             page.repair_wide(dr, background);
