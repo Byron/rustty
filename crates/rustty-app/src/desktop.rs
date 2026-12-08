@@ -5227,10 +5227,27 @@ impl App {
                 }
             }
             Action::ClearScreen => {
-                if let Some(id) = focused {
-                    self.terminal_input(host, id);
+                let Some(id) = focused else {
+                    return false;
+                };
+                let redraw = match self
+                    .panes
+                    .get(&id)
+                    .map(|pane| pane.session.clear_terminal())
+                {
+                    Some(Ok(Some(redraw))) => redraw,
+                    Some(Ok(None)) => return false,
+                    Some(Err(error)) => {
+                        self.errors.push(error.to_string());
+                        return false;
+                    }
+                    None => true,
+                };
+                self.terminal_input(host, id);
+                if redraw {
                     self.write(id, b"\x0c".to_vec());
                 }
+                host.repaint();
             }
             Action::StartSearch
             | Action::SearchSelection

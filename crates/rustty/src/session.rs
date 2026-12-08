@@ -662,6 +662,18 @@ impl Session {
             .map_err(error)
     }
 
+    pub fn clear_terminal(&self) -> io::Result<Option<bool>> {
+        if self.attached.is_some() {
+            return Ok(Some(true));
+        }
+        let mut terminal = self.terminal()?;
+        if terminal.is_alternate_screen() {
+            return Ok(None);
+        }
+        *self.restored.lock().map_err(error)? = None;
+        Ok(terminal.clear_from_host())
+    }
+
     pub fn write_input(&self, input: &Input) -> io::Result<()> {
         if !self.accepts_input() {
             return Err(io::ErrorKind::BrokenPipe.into());

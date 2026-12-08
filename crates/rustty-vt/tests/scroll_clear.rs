@@ -31,6 +31,33 @@ fn clear_during_command_output_does_not_repopulate_scrollback() {
 }
 
 #[test]
+fn host_clear_discards_history_and_only_repaints_an_interactive_prompt() {
+    let mut terminal = Terminal::new(20, 4, 100);
+    terminal.feed(&b"old output\r\n".repeat(10));
+    terminal.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+    assert_eq!(terminal.clear_from_host(), Some(true));
+    assert_eq!(terminal.screen().history_len(), 0);
+    let screen = terminal.screen();
+    assert!(screen.rows().all(|row| screen.row_text(row).is_empty()));
+
+    terminal.feed(b"\x1b]133;C\x07before\r\ncurrent");
+    assert_eq!(terminal.clear_from_host(), Some(false));
+    assert_eq!(terminal.screen().history_len(), 0);
+    let screen = terminal.screen();
+    assert!(screen.row_text(screen.row(screen.cursor.row - 1)).is_empty());
+    assert_eq!(
+        terminal
+            .screen()
+            .row_text(terminal.screen().row(terminal.screen().cursor.row)),
+        "current"
+    );
+
+    terminal.feed(b"\x1b[?1049h\x1b[Halt");
+    assert_eq!(terminal.clear_from_host(), None);
+    assert_eq!(terminal.screen().row_text(terminal.screen().row(0)), "alt");
+}
+
+#[test]
 fn scroll_clear_retains_rows_when_ordinary_scrollback_is_disabled() {
     for alternate in [false, true] {
         let mut terminal = Terminal::with_limits(8, 3, ScrollbackLimits::NONE);
