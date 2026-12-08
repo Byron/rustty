@@ -3478,28 +3478,25 @@ impl Screen {
             .map_or(usize::MAX, |layout| layout.total_size)
     }
 
-    pub(crate) fn clear_prompt_for_redraw(&mut self, redraw: PromptRedraw) {
+    fn prompt_redraw_start(&self, redraw: PromptRedraw) -> Option<u64> {
         if self.cursor.semantic == SemanticContent::Output {
-            return;
+            return None;
         }
         let cursor = self.history_len() + self.cursor.row;
-        let (start, end) = match redraw {
-            PromptRedraw::None => return,
-            PromptRedraw::Last => (cursor, cursor + 1),
+        let start = match redraw {
+            PromptRedraw::None => return None,
+            PromptRedraw::Last => return Some(self.row(self.cursor.row).id),
             PromptRedraw::All => {
                 let mut previous = self
                     .all_rows()
                     .rev()
                     .skip(self.height - self.cursor.row - 1);
-                let Some((offset, row)) = previous
+                let (offset, row) = previous
                     .by_ref()
                     .enumerate()
-                    .find(|(_, row)| row.semantic != SemanticContent::Output)
-                else {
-                    return;
-                };
+                    .find(|(_, row)| row.semantic != SemanticContent::Output)?;
                 let found = cursor - offset;
-                let start = if row.semantic == SemanticContent::Input {
+                if row.semantic == SemanticContent::Input {
                     previous
                         .enumerate()
                         .find_map(|(offset, row)| match row.semantic {
@@ -3512,9 +3509,18 @@ impl Screen {
                         .unwrap_or(found)
                 } else {
                     found
-                };
-                (start, self.history_len() + self.height)
+                }
             }
+        };
+        let (index, row) = self.locate(start);
+        Some(self.pages.pages[index].row(row).id)
+    }
+
+    fn clear_prompt_for_redraw(&mut self, start: usize, redraw: PromptRedraw) {
+        let end = match redraw {
+            PromptRedraw::None => return,
+            PromptRedraw::Last => start + 1,
+            PromptRedraw::All => self.pages.total_rows(),
         };
         for absolute in start..end {
             let (index, row) = self.locate(absolute);

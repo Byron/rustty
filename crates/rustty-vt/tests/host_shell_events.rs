@@ -55,7 +55,7 @@ fn command_input_survives_reflow_and_never_reuses_a_previous_command() {
         let mut terminal = Terminal::new(20, 5, 10);
         terminal.shell_command_events = true;
         terminal.set_tmux_strings(tmux);
-        terminal.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07ssh host");
+        terminal.feed(b"\x1b]133;A;redraw=0\x07$ \x1b]133;B\x07ssh host");
         terminal.resize(5, 5);
         assert_eq!(
             command_lines(terminal.feed(b"\r\n\x1b]133;C\x07")),
@@ -69,6 +69,19 @@ fn command_input_survives_reflow_and_never_reuses_a_previous_command() {
             assert_eq!(command_lines(terminal.feed(input)), [None], "tmux={tmux}");
         }
     }
+}
+
+#[test]
+fn shell_redraw_uses_the_reprinted_command_input() {
+    let mut terminal = Terminal::new(20, 5, 10);
+    terminal.shell_command_events = true;
+    terminal.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07ssh host");
+    terminal.resize(5, 5);
+    assert_eq!(command_lines(terminal.feed(b"\r\n\x1b]133;C\x07")), [None]);
+    assert_eq!(
+        command_lines(terminal.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07build\r\n\x1b]133;C\x07")),
+        [Some(b"build".to_vec())]
+    );
 }
 
 #[test]
