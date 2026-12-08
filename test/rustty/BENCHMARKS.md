@@ -6,6 +6,10 @@ window. Criterion is a development dependency only. No application build is
 needed. Timing excludes terminal construction and input generation; the `feed`
 and `stream` workloads include UTF-8 decoding and VT parsing.
 
+The [macOS key-to-echo baseline](benchmarks/key-latency-2026-12-08/README.md)
+records 600 key-to-presentation samples and the rate of stale frames on a
+120 Hz display.
+
 The [November 7 mainline reintegration](UPSTREAM-2026-11-07.md) records shared-input
 feed measurements and resource, erase, Unicode and hyperlink comparisons, with
 control costs and retained-memory limits. Its [artifact manifest](benchmarks/upstream-2026-11-07/artifact-manifest.json)
