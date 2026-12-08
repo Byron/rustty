@@ -2553,6 +2553,13 @@ impl Screen {
         if start >= end {
             return;
         }
+        let semantic = self.row(source).semantic;
+        if semantic == SemanticContent::Prompt
+            || (semantic == SemanticContent::Input
+                && self.row(destination).semantic == SemanticContent::Output)
+        {
+            self.row_header_mut(destination).set_semantic(semantic);
+        }
         self.tmux_capture_write(destination, end);
         if si == di {
             let page = &mut self.pages.pages[si];
