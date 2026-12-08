@@ -96,6 +96,8 @@ def requests():
     yield case("held-data-lifecycle", [register, drop, move, packet(b"t=r:x=1"), drop,
                                        packet(b"t=a:i=8", b"new-mime"), host(), packet(b"t=r:x=1"),
                                        packet(b"t=A"), host(), packet(b"t=r:x=1")])
+    yield case("held-data-same-client", [register, drop, packet(b"t=a:i=7", b"new-mime"),
+                                        host(), packet(b"t=r:x=1"), packet(b"t=A"), host()])
     for reset in ({"op": "reset"}, {"op": "terminal_reset"}):
         yield case("reset/" + reset["op"], [register, drop, packet(b"t=m:o=2:m=1", b"text/"),
                                              host(), reset, host(), packet(b"t=q"), host(),

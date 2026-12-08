@@ -1,8 +1,8 @@
 //! Kitty OSC 72 drag-and-drop state, independent of an OS drag session.
 //!
 //! The host advertises MIME types during a drag and captures their data at
-//! drop time. Data stays here until the client concludes, unregisters, or a
-//! new drag enters. Like Ghostty, clients are treated as local and drag-out
+//! drop time. Data stays here until the client concludes, changes client IDs,
+//! unregisters, or a new drag enters. Clients are treated as local and drag-out
 //! and remote file transfer requests are refused. Replies echo BEL or ST;
 //! host-initiated events always use ST.
 
@@ -718,14 +718,31 @@ impl State {
         self.revision = revision();
     }
 
-    fn register(&mut self, payload: &[u8], continuation: bool, more: bool) -> Option<Event> {
+    fn register(
+        &mut self,
+        client_id: u32,
+        payload: &[u8],
+        continuation: bool,
+        more: bool,
+        effects: &mut Vec<Effect>,
+    ) -> Option<Event> {
         if !continuation {
-            self.reset_drop();
+            if self.drop.dropped && self.drop.client_id == client_id {
+                // A MIME update from the same client cannot revoke an accepted drop.
+                self.invalidate_acceptance();
+                self.offer = None;
+            } else {
+                if self.drop.dropped {
+                    effects.push(Effect::DragAndDrop(Event::ConcludedNone));
+                }
+                self.reset_drop();
+            }
             self.drop.registered_mimes.clear();
             self.registration = revision();
             self.ready = false;
             self.registration_failed = false;
         }
+        self.drop.client_id = client_id;
         let list = &mut self.drop.registered_mimes;
         if payload.len() > MAX_MIME_LIST_BYTES.saturating_sub(list.len()) {
             self.registration_failed = true;
@@ -805,10 +822,20 @@ pub(crate) fn handle(slot: &mut Option<State>, data: &[u8], bell: bool, effects:
                 state.chunking.apply(raw);
                 state
             });
-            state.drop.client_id = metadata.client_id;
-            state.register(payload, continuation, metadata.more)
+            state.register(
+                metadata.client_id,
+                payload,
+                continuation,
+                metadata.more,
+                effects,
+            )
         }
-        EventType::Unregister => slot.take().map(|_| Event::Registration),
+        EventType::Unregister => slot.take().map(|state| {
+            if state.drop.dropped {
+                effects.push(Effect::DragAndDrop(Event::ConcludedNone));
+            }
+            Event::Registration
+        }),
         EventType::Status => slot
             .as_mut()
             .and_then(|state| state.accept_status(metadata, payload, continuation)),

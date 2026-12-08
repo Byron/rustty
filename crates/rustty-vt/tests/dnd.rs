@@ -330,6 +330,33 @@ fn host_drop_requires_current_offer_and_completed_copy_acceptance() {
 }
 
 #[test]
+fn registering_again_preserves_committed_data_for_the_same_client() {
+    let mut terminal = registered();
+    move_offer(&mut terminal, 1, &[b"text/plain"]);
+    terminal.feed(b"\x1b]72;t=m:o=1\x1b\\");
+    drop_offer(&mut terminal, 1, vec![item(b"text/plain", b"hello")]).unwrap();
+    assert_eq!(
+        terminal.feed(b"\x1b]72;t=a:i=7;image/png\x1b\\"),
+        [Effect::DragAndDrop(Event::Registration)]
+    );
+    assert!(terminal.kitty_dnd.as_ref().unwrap().drop.dropped);
+    assert_eq!(
+        terminal.feed(b"\x1b]72;t=r:x=1\x1b\\"),
+        [Effect::Write(
+            b"\x1b]72;t=r:x=1:i=7:m=0;aGVsbG8=\x1b\\\x1b]72;t=r:x=1:i=7\x1b\\".to_vec()
+        )]
+    );
+    assert_eq!(
+        terminal.feed(b"\x1b]72;t=A\x1b\\"),
+        [
+            Effect::DragAndDrop(Event::ConcludedNone),
+            Effect::DragAndDrop(Event::Registration),
+        ]
+    );
+    assert!(terminal.kitty_dnd.is_none());
+}
+
+#[test]
 fn unchanged_moves_keep_acceptance_but_offer_mime_and_operation_changes_invalidate_it() {
     let mut terminal = registered();
     let first = move_offer(&mut terminal, 1, &[b"text/plain"]);
