@@ -268,6 +268,15 @@ impl Benchmark {
     }
 
     fn finish(&self, host: &Host, directory: &Path) -> Result<bool> {
+        let display_sync = host
+            .cursor
+            .layer
+            .as_ref()
+            .map_or_else(
+                || native_cursor::main_layer(&host.window, None),
+                native_cursor::NativeCursorLayer::main_layer,
+            )?
+            .displaySyncEnabled();
         let frames = self.frames.lock().unwrap();
         let Some(samples) = samples(&self.keys, &frames, WARMUP) else {
             return Ok(false);
@@ -291,6 +300,7 @@ impl Benchmark {
             "monitor": monitor.as_ref().and_then(|monitor| monitor.name()),
             "monitor_builtin": monitor_builtin,
             "refresh_millihertz": monitor.and_then(|monitor| monitor.refresh_rate_millihertz()),
+            "display_sync": display_sync,
             "size_pixels": [size.width, size.height],
             "columns": self.target.as_ref().unwrap().columns,
             "scale_factor": host.window.scale_factor(),
