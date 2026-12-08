@@ -1359,20 +1359,35 @@ impl Terminal {
             // Local transports carry the complete image even with m=1.
             command.values.remove(&b'm');
         }
+        let load_limit = if self.tmux_graphics {
+            command.limit()
+        } else {
+            command.limit().min(self.graphics().limit)
+        };
         let mut image_generation = None;
         if (action != b'q' || self.tmux_graphics)
             && let Some(mut loading) = self.screen_mut().graphics.loading.take()
         {
-            if loading.data.len().saturating_add(data.len()) > command.limit() {
+            if loading.data.len().saturating_add(data.len()) > load_limit {
                 let quiet = command.values.get(&b'q').copied();
                 command = loading.command;
                 id = loading.image_id;
                 if let Some(quiet) = quiet {
                     command.values.insert(b'q', quiet);
                 }
+                let native_frame = !self.tmux_graphics && command.action() == b'f';
+                let addressed = if self.tmux_graphics || native_frame {
+                    id
+                } else {
+                    command.n(b'i')
+                };
                 command.reply(
-                    id,
-                    0,
+                    addressed,
+                    if native_frame {
+                        command.n(b'r') as usize
+                    } else {
+                        0
+                    },
                     if self.tmux_graphics {
                         "EINVAL"
                     } else {
@@ -1456,6 +1471,19 @@ impl Terminal {
             return;
         }
         if (action != b'q' || self.tmux_graphics) && command.n(b'm') != 0 {
+            if !self.tmux_graphics && data.len() > load_limit {
+                command.reply(
+                    command.n(b'i'),
+                    if command.action() == b'f' {
+                        command.n(b'r') as usize
+                    } else {
+                        0
+                    },
+                    "ENOMEM: out of memory",
+                    effects,
+                );
+                return;
+            }
             self.screen_mut().graphics.loading = Some(Loading {
                 command,
                 data,
@@ -2374,6 +2402,36 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_image_and_frame_chunks_obey_the_graphics_budget() {
+        for (action, first_size) in [("t", 3), ("t", 9), ("f", 3), ("f", 9)] {
+            let mut terminal = Terminal::new(5, 5, 0);
+            terminal.set_graphics_limit(8);
+            if action == "f" {
+                terminal.feed(b"\x1b_Gi=1,f=24,s=1,v=1;AAAA\x1b\\");
+            }
+            let first = format!(
+                "\x1b_Ga={action},i=1,f=24,s=1,v=3,m=1;{}\x1b\\",
+                "AAAA".repeat(first_size / 3)
+            );
+            let mut effects = terminal.feed(first.as_bytes());
+            if first_size == 3 {
+                assert!(effects.is_empty());
+                assert!(terminal.feed(b"\x1b_Gm=1;AAAA\x1b\\").is_empty());
+                assert_eq!(terminal.graphics().loading.as_ref().unwrap().data.len(), 6);
+                effects = terminal.feed(b"\x1b_Gm=1;AAAA\x1b\\");
+            }
+            assert_eq!(
+                effects,
+                [Effect::Write(
+                    b"\x1b_Gi=1;ENOMEM: out of memory\x1b\\".to_vec()
+                )]
+            );
+            assert!(terminal.graphics().loading.is_none());
+            assert_eq!(terminal.graphics().images.contains_key(&1), action == "f");
+        }
+    }
 
     #[test]
     fn deduplicated_images_keep_independent_quotas_and_snapshot_lifetimes() {
