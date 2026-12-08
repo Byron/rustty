@@ -337,7 +337,7 @@ fn unchanged_moves_keep_acceptance_but_offer_mime_and_operation_changes_invalida
     terminal.feed(b"\x1b]72;t=m:o=1\x1b\\");
     let before = terminal.kitty_dnd.as_ref().unwrap().view();
     let second = move_offer(&mut terminal, 1, &[b"text/plain"]);
-    assert_eq!(second, b"\x1b]72;t=m:x=2:y=1:X=20:Y=18:o=1:i=7\x1b\\");
+    assert_eq!(second, first);
     assert_eq!(terminal.kitty_dnd.as_ref().unwrap().view(), before);
     terminal.feed(b"\x1b]72;t=m:o=1:m=1;text/\x1b\\");
     move_offer(&mut terminal, 1, &[b"image/png"]);
