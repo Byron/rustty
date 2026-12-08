@@ -356,6 +356,7 @@ pub fn search_shortcut(action: &config::Action) -> bool {
             | ToggleQuadRoot
             | ToggleQuickTerminal
             | ToggleFullscreen
+            | ToggleBackgroundOpacity
             | ToggleCommandPalette
             | ToggleOutliner
             | TogglePin
