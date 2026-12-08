@@ -1,5 +1,5 @@
 # Generated from Ghostty src/terminfo/ghostty.zig; see resources/README.md.
-xterm-ghostty|ghostty|Ghostty,
+xterm-ghostty|ghostty|Ghostty terminal emulator,
 	am,
 	bce,
 	ccc,
