@@ -5,6 +5,9 @@ the built-in display (`Monitor #41053`), and macOS reported 120 Hz in each run.
 The window used a 2000 × 1360 physical pixel client area at scale 2, 124 columns,
 and Menlo 13 pt, matching the earlier Dell runs.
 
+The follow-up VSync comparison uses the same built-in display and workload.
+[VSync comparison](../presentation/README.md)
+
 | Requested spacing | Median actual spacing | Key to presentation, median | p95 | Draws per 100 keys | Keys with a stale presentation |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 30 ms | 31.05 ms | 22.69 ms | 26.92 ms | 103–106 | 14 / 300 |

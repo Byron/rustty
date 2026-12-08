@@ -1,0 +1,293 @@
+{
+  "baseline": {
+    "experiment": "",
+    "gpu_timing": false,
+    "key_count": 100,
+    "warmup_keys": 10,
+    "interval_ms": 30,
+    "monitor": "Monitor #41053",
+    "monitor_builtin": true,
+    "refresh_millihertz": 120000,
+    "size_pixels": [
+      2000,
+      1360
+    ],
+    "columns": 124,
+    "scale_factor": 2.0,
+    "draws": 102,
+    "presented_draws": 102,
+    "keys_with_stale_draws": 2,
+    "keys_with_stale_presentations": 2,
+    "key_to_present_ms": {
+      "max": 30.825458467006683,
+      "median": 21.395208314061165,
+      "p95": 25.249250000342727
+    },
+    "layer_configurations": [
+      [
+        3,
+        true,
+        false
+      ]
+    ]
+  },
+  "echo-only": {
+    "experiment": "echo-only",
+    "gpu_timing": false,
+    "key_count": 100,
+    "warmup_keys": 10,
+    "interval_ms": 30,
+    "monitor": "Monitor #41053",
+    "monitor_builtin": true,
+    "refresh_millihertz": 120000,
+    "size_pixels": [
+      2000,
+      1360
+    ],
+    "columns": 124,
+    "scale_factor": 2.0,
+    "draws": 105,
+    "presented_draws": 105,
+    "keys_with_stale_draws": 0,
+    "keys_with_stale_presentations": 0,
+    "key_to_present_ms": {
+      "max": 25.681208353489637,
+      "median": 21.162145771086216,
+      "p95": 25.188124971464276
+    },
+    "layer_configurations": [
+      [
+        3,
+        true,
+        false
+      ]
+    ]
+  },
+  "two": {
+    "experiment": "two",
+    "gpu_timing": false,
+    "key_count": 100,
+    "warmup_keys": 10,
+    "interval_ms": 30,
+    "monitor": "Monitor #41053",
+    "monitor_builtin": true,
+    "refresh_millihertz": 120000,
+    "size_pixels": [
+      2000,
+      1360
+    ],
+    "columns": 124,
+    "scale_factor": 2.0,
+    "draws": 105,
+    "presented_draws": 105,
+    "keys_with_stale_draws": 5,
+    "keys_with_stale_presentations": 5,
+    "key_to_present_ms": {
+      "max": 33.239500131458044,
+      "median": 22.876562434248626,
+      "p95": 26.97708341293037
+    },
+    "layer_configurations": [
+      [
+        2,
+        true,
+        false
+      ]
+    ]
+  },
+  "transaction": {
+    "experiment": "transaction",
+    "gpu_timing": false,
+    "key_count": 100,
+    "warmup_keys": 10,
+    "interval_ms": 30,
+    "monitor": "Monitor #41053",
+    "monitor_builtin": true,
+    "refresh_millihertz": 120000,
+    "size_pixels": [
+      2000,
+      1360
+    ],
+    "columns": 124,
+    "scale_factor": 2.0,
+    "draws": 102,
+    "presented_draws": 102,
+    "keys_with_stale_draws": 2,
+    "keys_with_stale_presentations": 2,
+    "key_to_present_ms": {
+      "max": 32.48375002294779,
+      "median": 23.44350004568696,
+      "p95": 27.20287488773465
+    },
+    "layer_configurations": [
+      [
+        3,
+        true,
+        true
+      ]
+    ]
+  },
+  "transaction-flush": {
+    "experiment": "transaction-flush",
+    "gpu_timing": false,
+    "key_count": 100,
+    "warmup_keys": 10,
+    "interval_ms": 30,
+    "monitor": "Monitor #41053",
+    "monitor_builtin": true,
+    "refresh_millihertz": 120000,
+    "size_pixels": [
+      2000,
+      1360
+    ],
+    "columns": 124,
+    "scale_factor": 2.0,
+    "draws": 100,
+    "presented_draws": 100,
+    "keys_with_stale_draws": 0,
+    "keys_with_stale_presentations": 0,
+    "key_to_present_ms": {
+      "max": 26.333833346143365,
+      "median": 21.673145820386708,
+      "p95": 25.510499952360988
+    },
+    "layer_configurations": [
+      [
+        3,
+        true,
+        true
+      ]
+    ]
+  },
+  "flush": {
+    "experiment": "flush",
+    "gpu_timing": false,
+    "key_count": 100,
+    "warmup_keys": 10,
+    "interval_ms": 30,
+    "monitor": "Monitor #41053",
+    "monitor_builtin": true,
+    "refresh_millihertz": 120000,
+    "size_pixels": [
+      2000,
+      1360
+    ],
+    "columns": 124,
+    "scale_factor": 2.0,
+    "draws": 106,
+    "presented_draws": 106,
+    "keys_with_stale_draws": 6,
+    "keys_with_stale_presentations": 6,
+    "key_to_present_ms": {
+      "max": 32.63508342206478,
+      "median": 22.120520821772516,
+      "p95": 28.680541552603245
+    },
+    "layer_configurations": [
+      [
+        3,
+        true,
+        false
+      ]
+    ]
+  },
+  "immediate": {
+    "experiment": "immediate",
+    "gpu_timing": false,
+    "key_count": 100,
+    "warmup_keys": 10,
+    "interval_ms": 30,
+    "monitor": "Monitor #41053",
+    "monitor_builtin": true,
+    "refresh_millihertz": 120000,
+    "size_pixels": [
+      2000,
+      1360
+    ],
+    "columns": 124,
+    "scale_factor": 2.0,
+    "draws": 113,
+    "presented_draws": 107,
+    "keys_with_stale_draws": 13,
+    "keys_with_stale_presentations": 7,
+    "key_to_present_ms": {
+      "max": 18.415833357721567,
+      "median": 3.754895878955722,
+      "p95": 9.294624906033278
+    },
+    "layer_configurations": [
+      [
+        3,
+        false,
+        false
+      ]
+    ]
+  },
+  "baseline-last": {
+    "experiment": "",
+    "gpu_timing": false,
+    "key_count": 100,
+    "warmup_keys": 10,
+    "interval_ms": 30,
+    "monitor": "Monitor #41053",
+    "monitor_builtin": true,
+    "refresh_millihertz": 120000,
+    "size_pixels": [
+      2000,
+      1360
+    ],
+    "columns": 124,
+    "scale_factor": 2.0,
+    "draws": 101,
+    "presented_draws": 101,
+    "keys_with_stale_draws": 1,
+    "keys_with_stale_presentations": 1,
+    "key_to_present_ms": {
+      "max": 33.0958750564605,
+      "median": 21.585583337582648,
+      "p95": 25.926958303898573
+    },
+    "layer_configurations": [
+      [
+        3,
+        true,
+        false
+      ]
+    ]
+  },
+  "baseline-gpu": {
+    "experiment": "",
+    "gpu_timing": true,
+    "key_count": 100,
+    "warmup_keys": 10,
+    "interval_ms": 30,
+    "monitor": "Monitor #41053",
+    "monitor_builtin": true,
+    "refresh_millihertz": 120000,
+    "size_pixels": [
+      2000,
+      1360
+    ],
+    "columns": 124,
+    "scale_factor": 2.0,
+    "draws": 107,
+    "presented_draws": 107,
+    "keys_with_stale_draws": 7,
+    "keys_with_stale_presentations": 7,
+    "key_to_present_ms": {
+      "max": 31.583875184878707,
+      "median": 22.34600018709898,
+      "p95": 27.459666831418872
+    },
+    "layer_configurations": [
+      [
+        3,
+        true,
+        false
+      ]
+    ],
+    "key_to_present_command_end_median_ms": 1.4560830313712358,
+    "present_command_end_to_presentation_median_ms": 21.243354422040284,
+    "present_command_completions": 100
+  }
+}
