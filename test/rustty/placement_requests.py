@@ -65,6 +65,11 @@ def requests():
     yield case("retransmit/chunks", [upload(), command(b"a=p,i=1,p=1,C=1"), observe,
                 command(b"a=T,i=1,p=2,f=32,s=2,v=1,C=1,m=1", b"\x01\x02\x03\xff"), observe,
                 command(b"m=0", b"\x04\x05\x06\xff"), observe])
+    for name, end in [("short", command(b"m=0", b"x")),
+                      ("abandoned", command(b"a=d,d=I,i=2"))]:
+        yield case("retransmit/chunks/" + name, [upload(), command(b"a=p,i=1,p=1,C=1"),
+                    command(b"a=t,i=1,f=32,s=2,v=1,m=1", b"\x01\x02\x03\xff"), observe,
+                    end, observe])
     for options in (b"a=t,i=1,f=32,s=1,v=1", b"a=t,i=1,f=99,s=1,v=1"):
         yield case("retransmit/failure/" + options.decode(), [upload(),
                     command(b"a=p,i=1,p=1,C=1"), observe, command(options, b"x"), observe])
