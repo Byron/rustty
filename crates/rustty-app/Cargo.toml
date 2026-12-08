@@ -77,6 +77,7 @@ objc2-app-kit.workspace = true
 objc2-user-notifications.workspace = true
 objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true
+objc2-metal = { version = "0.3.2", default-features = false, features = ["MTLDrawable", "block2", "objc2-core-foundation"] }
 objc2-quartz-core = "0.3.2"
 block2 = "0.6"
 
