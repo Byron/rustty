@@ -2010,6 +2010,38 @@ fn session_dump_on_quit_defaults_validates_and_resets() {
 }
 
 #[test]
+fn copy_on_select_uses_the_platform_default_and_accepts_boolean_aliases() {
+    let home = TestHome::new();
+    let primary = cfg!(any(target_os = "macos", target_os = "linux"));
+    assert_eq!(
+        home.loader.load().config.copy_on_select,
+        if primary {
+            CopyOnSelect::Primary
+        } else {
+            CopyOnSelect::None
+        }
+    );
+    for (value, expected) in [
+        ("false", CopyOnSelect::None),
+        (
+            "true",
+            if primary || cfg!(target_os = "freebsd") {
+                CopyOnSelect::Primary
+            } else {
+                CopyOnSelect::Clipboard
+            },
+        ),
+        ("clipboard", CopyOnSelect::Clipboard),
+        ("both", CopyOnSelect::Both),
+    ] {
+        home.local(&format!("copy-on-select = {value}\n"));
+        let loaded = home.loader.load();
+        assert!(loaded.diagnostics.is_empty());
+        assert_eq!(loaded.config.copy_on_select, expected);
+    }
+}
+
+#[test]
 fn current_local_workflow_settings_and_actions_are_supported() {
     let home = TestHome::new();
     home.local(

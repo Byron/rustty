@@ -340,6 +340,10 @@ For development, use `cargo run -p rustty-app --bin rustty`. Build the debug bun
 first (`nu crates/rustty-app/build.nu`) to make themes, terminfo and shell integration
 available to development sessions. Ordinary Cargo builds do not require Zig.
 
+On macOS, `copy-on-select` defaults to `primary`, which copies into Rustty’s
+selection pasteboard. Use `clipboard` to copy to the system clipboard, `both`
+to copy to both, or `none` to disable copying on selection.
+
 Rustty loads its own configuration when present, otherwise Ghostty Local settings,
 then stable Ghostty settings. `rustty --config-info` reports the selected files.
 Own settings can be stored in `~/.config/rustty/rustty.txt` or

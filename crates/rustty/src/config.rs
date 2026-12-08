@@ -89,7 +89,6 @@ macro_rules! config_enum {
 
 config_enum!(CursorStyle { Block => "block", Bar => "bar", Underline => "underline", BlockHollow => "block_hollow" });
 config_enum!(GraphemeWidthMethod { Unicode => "unicode", Legacy => "legacy" });
-config_enum!(CopyOnSelect { None => "none", Primary => "primary", Clipboard => "clipboard", Both => "both" });
 config_enum!(MouseShiftCapture { False => "false", True => "true", Always => "always", Never => "never" });
 config_enum!(WindowSaveState { Default => "default", Never => "never", Always => "always" });
 config_enum!(OptionAsAlt { False => "false", True => "true", Left => "left", Right => "right" });
@@ -104,6 +103,33 @@ config_enum!(QuickTerminalPosition { Top => "top", Bottom => "bottom", Left => "
 config_enum!(QuickTerminalScreen { Main => "main", Mouse => "mouse", MacosMenuBar => "macos-menu-bar" });
 config_enum!(QuickTerminalSpaceBehavior { Move => "move", Remain => "remain" });
 config_enum!(BellShader { None => "none", ScreenShake => "screen-shake" });
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyOnSelect {
+    None,
+    Primary,
+    Clipboard,
+    Both,
+}
+
+impl CopyOnSelect {
+    pub fn parse(value: &str) -> Result<Self, &'static str> {
+        let selection = cfg!(any(
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "freebsd"
+        ));
+        match value {
+            "none" | "false" => Ok(Self::None),
+            "primary" => Ok(Self::Primary),
+            "true" if selection => Ok(Self::Primary),
+            "clipboard" | "true" => Ok(Self::Clipboard),
+            "both" => Ok(Self::Both),
+            _ => Err("invalid CopyOnSelect value"),
+        }
+    }
+}
+
 config_enum!(ScreenShakeType {
     Random => "random",
     RandomDiminishing => "random-diminishing",
@@ -522,7 +548,11 @@ impl Default for Config {
             tmuxx_theme_sessions: BTreeMap::new(),
             title_report: false,
             macos_option_as_alt: OptionAsAlt::False,
-            copy_on_select: CopyOnSelect::None,
+            copy_on_select: if cfg!(any(target_os = "macos", target_os = "linux")) {
+                CopyOnSelect::Primary
+            } else {
+                CopyOnSelect::None
+            },
             mouse_shift_capture: MouseShiftCapture::False,
             clipboard_read: ClipboardAccess::Ask,
             clipboard_write: ClipboardAccess::Allow,
