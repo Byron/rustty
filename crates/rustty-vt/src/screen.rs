@@ -983,7 +983,15 @@ impl Screen {
     }
 
     pub(crate) fn new(cols: usize, rows: usize, limits: ScrollbackLimits) -> Self {
-        let mut pages = PageList::new(cols as u16, rows);
+        Self::with_pages(cols, rows, limits, PageList::new(cols as u16, rows))
+    }
+
+    pub(crate) fn with_pages(
+        cols: usize,
+        rows: usize,
+        limits: ScrollbackLimits,
+        mut pages: PageList,
+    ) -> Self {
         let mut id = 0;
         for page in &mut pages.pages {
             for row in &mut page.row_ids[..usize::from(page.rows)] {
@@ -1021,7 +1029,7 @@ impl Screen {
             pages,
             cursor_style: None,
             cursor_link: None,
-            next_row: rows as u64,
+            next_row: id,
             tracked: TrackedPoints::default(),
         }
     }

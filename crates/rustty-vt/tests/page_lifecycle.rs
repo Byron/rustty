@@ -127,9 +127,8 @@ fn snapshot_keeps_page_groups_and_charges_restored_pages_at_pool_size() {
         active.iter().map(|page| page.rows).collect::<Vec<_>>(),
         [592, 7]
     );
-    // The last SCREEN page restores its used size as capacity. Its allocation
-    // is still a full native pool item, even though the layout is much smaller.
-    assert_eq!(active[1].capacity.rows, 7);
+    // The last SCREEN page can fill its charged pool item with new output.
+    assert_eq!(active[1].capacity.rows, 592);
     assert_eq!(active[1].allocation_bytes, 409_600);
     assert_eq!(restored.screen().history_len(), 592 + 7 - 24);
     assert_eq!(
@@ -160,7 +159,7 @@ fn snapshot_keeps_page_groups_and_charges_restored_pages_at_pool_size() {
     let grown = pages(&restored);
     assert_eq!(
         grown.iter().map(|page| page.rows).collect::<Vec<_>>(),
-        [592, 592, 7, 1]
+        [592, 592, 8]
     );
-    assert_eq!(grown[3].capacity.rows, 592);
+    assert_eq!(grown[2].capacity.rows, 592);
 }

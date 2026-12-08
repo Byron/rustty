@@ -1284,7 +1284,7 @@ impl<R: Read> Decoder<R> {
         };
         let flags = r.u8()?;
         let pen = decode_style(&mut r)?;
-        let mut screen = Screen::new(
+        let mut screen = Screen::with_pages(
             cols.into(),
             rows.into(),
             if key == 0 {
@@ -1292,6 +1292,7 @@ impl<R: Read> Decoder<R> {
             } else {
                 ScrollbackLimits::NONE
             },
+            PageList::default(),
         );
         screen.cursor = Cursor {
             col: x.min(usize::from(cols) - 1),
@@ -1356,22 +1357,19 @@ impl<R: Read> Decoder<R> {
             screen.cursor.hyperlink = Some(Arc::new(HyperlinkData::new(&link.uri, Some(link.id))));
         }
         r.finish()?;
-        let mut pages = PageList::default();
         let mut next_id = 0;
-        for _ in 0..count {
-            let mut page = self.page()?;
+        for i in 0..count {
+            let mut page = self.page(i == count - 1)?;
             for id in &mut page.row_ids[..usize::from(page.rows)] {
                 *id = next_id;
                 next_id += 1;
             }
-            pages.push(page);
+            screen.pages.push(page);
         }
-        if pages.total_rows() < usize::from(rows) {
+        if screen.pages.total_rows() < usize::from(rows) {
             return Err(invalid("snapshot pages do not cover active rows"));
         }
         screen.next_row = next_id;
-        screen.height = usize::from(rows);
-        screen.pages = pages;
         screen.restore_semantic_prompt_seen();
         let cursor_cols = usize::from(cols).min(screen.row(screen.cursor.row).cells.len());
         screen.cursor.col = x.min(cursor_cols - 1);
@@ -1429,9 +1427,9 @@ impl<R: Read> Decoder<R> {
         Ok((key, screen, extent))
     }
 
-    fn page(&mut self) -> io::Result<DecodedPage> {
+    fn page(&mut self, tail: bool) -> io::Result<DecodedPage> {
         let payload = self.record(3)?;
-        let mut page = self.decode_page(&payload)?;
+        let mut page = self.decode_page(&payload, tail)?;
         self.text_spans(&mut page)?;
         Ok(page)
     }
@@ -1477,7 +1475,7 @@ impl<R: Read> Decoder<R> {
             }
         }
     }
-    fn decode_page(&mut self, payload: &[u8]) -> io::Result<DecodedPage> {
+    fn decode_page(&mut self, payload: &[u8], tail: bool) -> io::Result<DecodedPage> {
         let mut r = Slice::new(payload);
         let cols = usize::from(r.u16()?);
         let rows = usize::from(r.u16()?);
@@ -1534,6 +1532,14 @@ impl<R: Read> Decoder<R> {
                 links.insert(id, value);
             }
         }
+        // A restored tail can absorb new output in the same allocation.
+        let capacity = if tail && layout.pooled(false) {
+            capacity
+                .fit_rows(layout.allocation_bytes(false))
+                .unwrap_or(capacity)
+        } else {
+            capacity
+        };
         let mut result = Page::new(capacity, rows as u16, 0);
         result.styles = style_admission;
         result.links = link_admission;
@@ -1723,7 +1729,7 @@ impl<R: Read> Decoder<R> {
                 let payload = self.record(3)?;
                 // Even discarded history must validate and account for optional sources.
                 let decoded = if self.peek_tag()? == TEXT_SPANS {
-                    let mut page = self.decode_page(&payload)?;
+                    let mut page = self.decode_page(&payload, false)?;
                     self.text_spans(&mut page)?;
                     Some(page)
                 } else {
@@ -1745,7 +1751,7 @@ impl<R: Read> Decoder<R> {
                     let mut page = if let Some(page) = decoded {
                         page
                     } else {
-                        self.decode_page(&payload)?
+                        self.decode_page(&payload, false)?
                     };
                     let bytes = page.storage_bytes();
                     let allocation_bytes = page
