@@ -2037,7 +2037,10 @@ impl Terminal {
         } else {
             0
         };
-        self.ensure_row_cells(self.screen().cursor.row, col + 1);
+        // Every physical row already has a first column.
+        if col != 0 {
+            self.ensure_row_cells(self.screen().cursor.row, col + 1);
+        }
         self.screen_mut().cursor.col = col;
         self.screen_mut().cursor.pending_wrap = false;
         self.changed();
