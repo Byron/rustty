@@ -902,6 +902,7 @@ fn data_request(
         keys.push_str(&format!(":y={}", metadata.cell_y));
     }
     let dropped = slot.as_ref().is_some_and(|state| state.drop.dropped);
+    let mut exhausted = false;
     let error: &[u8] = if !dropped {
         b"EPERM:drop data can only be requested after a drop"
     } else if metadata.pixel_y != 0 || metadata.cell_y != 0 {
@@ -920,6 +921,7 @@ fn data_request(
                     .checked_add(item.data.len())
                     .is_none_or(|total| total > MAX_DROP_SERVED_BYTES)
             {
+                exhausted = true;
                 b"EMFILE:drop data request limit exceeded"
             } else {
                 state.requests += 1;
@@ -945,7 +947,7 @@ fn data_request(
         false,
         bell,
     )));
-    if dropped {
+    if exhausted {
         slot.as_mut().unwrap().reset_drop();
         Some(Event::ConcludedNone)
     } else {

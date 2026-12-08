@@ -129,9 +129,9 @@ fn chunked_drag_conversation_retains_binary_data_across_reset_and_concludes_once
         [Effect::Write(
             b"\x1b]72;t=R:x=-2147483648:i=7:m=0;ENOENT:drop data request index out of bounds\x1b\\"
                 .to_vec()
-        ), Effect::DragAndDrop(Event::ConcludedNone)]
+        )]
     );
-    assert!(terminal.kitty_dnd.as_ref().unwrap().drop.items.is_none());
+    assert!(terminal.kitty_dnd.as_ref().unwrap().drop.items.is_some());
     terminal
         .kitty_dnd
         .as_mut()
@@ -506,7 +506,7 @@ fn host_data_and_mime_limits_reject_atomically_and_keep_exact_indices() {
 }
 
 #[test]
-fn data_before_drop_is_forbidden_without_ending_hover_and_real_errors_end_drops() {
+fn bad_data_requests_leave_hover_and_committed_drop_intact() {
     let mut terminal = registered();
     move_offer(&mut terminal, 1, &[b"text/plain"]);
     terminal.feed(b"\x1b]72;t=m:o=1\x1b\\");
@@ -519,15 +519,19 @@ fn data_before_drop_is_forbidden_without_ending_hover_and_real_errors_end_drops(
         assert_eq!(terminal.kitty_dnd.as_ref().unwrap().view(), before);
     }
     drop_offer(&mut terminal, 1, vec![item(b"text/plain", b"x")]).unwrap();
-    let effects = terminal.feed(b"\x1b]72;t=r:x=2\x1b\\");
-    assert!(
-        matches!(&effects[..], [Effect::Write(bytes), Effect::DragAndDrop(Event::ConcludedNone)] if bytes.windows(7).any(|bytes| bytes == b"ENOENT:"))
-    );
-    assert!(terminal.kitty_dnd.as_ref().unwrap().drop.items.is_none());
-    assert_eq!(terminal.kitty_dnd.as_ref().unwrap().view().offer, None);
-    let again = terminal.feed(b"\x1b]72;t=r:x=1\x1b\\");
-    assert!(
-        matches!(&again[..], [Effect::Write(bytes)] if bytes.windows(6).any(|bytes| bytes == b"EPERM:"))
+    let dropped = terminal.kitty_dnd.as_ref().unwrap().view();
+    for (request, error) in [("x=2", b"ENOENT:"), ("x=1:y=1", b"EINVAL:")] {
+        let effects = terminal.feed(format!("\x1b]72;t=r:{request}\x1b\\").as_bytes());
+        assert!(
+            matches!(&effects[..], [Effect::Write(bytes)] if bytes.windows(7).any(|bytes| bytes == error))
+        );
+        assert_eq!(terminal.kitty_dnd.as_ref().unwrap().view(), dropped);
+    }
+    assert_eq!(
+        terminal.feed(b"\x1b]72;t=r:x=1\x1b\\"),
+        [Effect::Write(
+            b"\x1b]72;t=r:x=1:i=7:m=0;eA==\x1b\\\x1b]72;t=r:x=1:i=7\x1b\\".to_vec()
+        )]
     );
 }
 
