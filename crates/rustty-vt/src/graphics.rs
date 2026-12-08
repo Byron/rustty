@@ -988,6 +988,13 @@ impl Command {
     fn action(&self) -> u8 {
         self.values.get(&b'a').copied().unwrap_or(i64::from(b't')) as u8
     }
+    fn replacement_id(&self) -> u32 {
+        if !self.tmux && matches!(self.action(), b't' | b'T') && self.n(b'I') == 0 {
+            self.n(b'i')
+        } else {
+            0
+        }
+    }
     fn quiet(&self) -> u32 {
         self.n(b'q')
     }
@@ -1230,8 +1237,11 @@ impl Terminal {
             .get(&b't')
             .copied()
             .unwrap_or(i64::from(b'd')) as u8;
-        if matches!(action, b't' | b'T' | b'f') && medium != b'd' {
-            self.screen_mut().graphics.loading = None;
+        if matches!(action, b't' | b'T' | b'f')
+            && medium != b'd'
+            && (self.tmux_graphics || matches!(medium, b'f' | b't' | b's'))
+        {
+            self.graphics_abandon_loading();
         }
         if self.tmux_graphics
             && matches!(action, b't' | b'T')
@@ -1263,6 +1273,7 @@ impl Terminal {
                 command.reply(id, 0, "ENOTSUP", effects);
                 return;
             }
+            self.graphics_abandon_loading();
             self.graphics_delete(&command);
             return;
         }
@@ -1296,18 +1307,6 @@ impl Terminal {
                 command.reply(id, 0, "OK", effects);
             }
             return;
-        }
-        // A new transmission replaces an explicit image immediately, including
-        // its placements and orphaned descendants, even if decoding fails.
-        if !self.tmux_graphics
-            && matches!(action, b't' | b'T')
-            && id != 0
-            && self.graphics().loading.is_none()
-        {
-            self.graphics_delete(&Command {
-                values: [(b'd', i64::from(b'I')), (b'i', i64::from(id))].into(),
-                ..Command::default()
-            });
         }
         let engine = base64::engine::general_purpose::GeneralPurpose::new(
             &base64::alphabet::STANDARD,
@@ -1352,6 +1351,9 @@ impl Terminal {
             return;
         };
         if medium != b'd' && medium != b's' {
+            if matches!(medium, b'f' | b't') {
+                self.graphics_delete_replaced(command.replacement_id());
+            }
             command.reply(id, 0, "EINVAL: unsupported medium", effects);
             return;
         }
@@ -1372,6 +1374,7 @@ impl Terminal {
                 let quiet = command.values.get(&b'q').copied();
                 command = loading.command;
                 id = loading.image_id;
+                self.graphics_delete_replaced(command.replacement_id());
                 if let Some(quiet) = quiet {
                     command.values.insert(b'q', quiet);
                 }
@@ -1416,6 +1419,7 @@ impl Terminal {
                     8 | 16 | 24 | 32 | 100
                 )
             {
+                self.graphics_delete_replaced(command.replacement_id());
                 command.reply(id, 0, "EINVAL: unsupported format", effects);
                 return;
             }
@@ -1448,6 +1452,7 @@ impl Terminal {
                 match loaded {
                     Ok(bytes) => data = bytes,
                     Err(error) => {
+                        self.graphics_delete_replaced(command.replacement_id());
                         command.reply(command.n(b'i'), 0, error, effects);
                         return;
                     }
@@ -1472,6 +1477,7 @@ impl Terminal {
         }
         if (action != b'q' || self.tmux_graphics) && command.n(b'm') != 0 {
             if !self.tmux_graphics && data.len() > load_limit {
+                self.graphics_delete_replaced(command.replacement_id());
                 command.reply(
                     command.n(b'i'),
                     if command.action() == b'f' {
@@ -1492,7 +1498,10 @@ impl Terminal {
             });
             return;
         }
-        let (width, height, mut pixels, indexed) = match decode_image(&command, data) {
+        let decoded = decode_image(&command, data);
+        // Keep the previous placement until the upload completes or fails.
+        self.graphics_delete_replaced(command.replacement_id());
+        let (width, height, mut pixels, indexed) = match decoded {
             Ok(decoded) => decoded,
             Err(error) => {
                 command.reply(command.n(b'i'), 0, error, effects);
@@ -1973,6 +1982,21 @@ impl Terminal {
         Ok(())
     }
 
+    fn graphics_abandon_loading(&mut self) {
+        if let Some(loading) = self.screen_mut().graphics.loading.take() {
+            self.graphics_delete_replaced(loading.command.replacement_id());
+        }
+    }
+
+    fn graphics_delete_replaced(&mut self, id: u32) {
+        if id != 0 && self.graphics().images.contains_key(&id) {
+            self.graphics_delete(&Command {
+                values: [(b'd', i64::from(b'I')), (b'i', i64::from(id))].into(),
+                ..Command::default()
+            });
+        }
+    }
+
     fn graphics_delete(&mut self, cmd: &Command) {
         let what = cmd.values.get(&b'd').copied().unwrap_or(i64::from(b'a')) as u8;
         let kind = what.to_ascii_lowercase();
@@ -2025,7 +2049,6 @@ impl Terminal {
             HashSet::new()
         };
         let graphics = &mut self.screen_mut().graphics;
-        graphics.loading = None;
         if what.eq_ignore_ascii_case(&b'f') {
             let Some(image) = graphics.images.get_mut(&image_id) else {
                 return;
@@ -2402,6 +2425,37 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunked_replacement_keeps_the_old_image_until_the_upload_ends() {
+        for (ending, expected_height) in [
+            (b"\x1b_Gm=0;AAAAAAAAAAAA\x1b\\".as_slice(), Some(4)),
+            (b"\x1b_Gm=0;AA==\x1b\\".as_slice(), None),
+            (b"\x1b_Ga=d,d=I,i=2\x1b\\".as_slice(), None),
+            (b"\x1b_Ga=t,t=f,i=2;AAAA\x1b\\".as_slice(), None),
+        ] {
+            let mut terminal = Terminal::new(5, 5, 0);
+            terminal.set_pixel_size(50, 50);
+            terminal.feed(b"\x1b_Ga=T,i=1,f=24,s=1,v=2,C=1;////////\x1b\\");
+            let generation = terminal.graphics().generation;
+            assert_eq!(terminal.graphics().placements.len(), 1);
+            assert!(
+                terminal
+                    .feed(b"\x1b_Ga=t,i=1,f=24,s=1,v=4,m=1;AAAA\x1b\\")
+                    .is_empty()
+            );
+            assert_eq!(terminal.graphics().images[&1].height, 2);
+            assert_eq!(terminal.graphics().placements.len(), 1);
+            assert_eq!(terminal.graphics().generation, generation);
+            terminal.feed(ending);
+            assert_eq!(
+                terminal.graphics().images.get(&1).map(|i| i.height),
+                expected_height
+            );
+            assert!(terminal.graphics().placements.is_empty());
+            assert!(terminal.graphics().loading.is_none());
+        }
+    }
 
     #[test]
     fn pending_image_and_frame_chunks_obey_the_graphics_budget() {
