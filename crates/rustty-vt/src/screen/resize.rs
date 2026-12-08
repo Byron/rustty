@@ -256,9 +256,15 @@ impl Screen {
             }
             let height = if height_first { rows } else { old_rows };
             let active_start = self.pages.total_rows().saturating_sub(height);
+            let cursor_index = if height_first && !tmux && rows != old_rows {
+                self.row_index_by_id(old_cursor.row).unwrap_or(cursor_index)
+            } else {
+                cursor_index
+            };
+            let through_cursor = (cursor_index + 1).saturating_sub(active_start);
             let old_wrapped = self
                 .rows()
-                .take((cursor_index + 1).saturating_sub(active_start))
+                .take(through_cursor)
                 .filter(|row| row.wrap_continuation)
                 .count();
             let shell_rows = self.all_rows().map(|r| r.id).collect::<Vec<_>>();
@@ -676,7 +682,7 @@ impl Screen {
                     .take(cursor_index - start + 1)
                     .filter(|r| r.wrap_continuation)
                     .count();
-                let remaining = height.saturating_sub(cursor_y + 1);
+                let remaining = height.saturating_sub(through_cursor);
                 let current = self.pages.total_rows() - cursor_index - 1;
                 let grow = remaining
                     .saturating_sub(wrapped.saturating_sub(old_wrapped))

@@ -290,3 +290,18 @@ fn reflow_maps_graphics_in_trailing_blanks_without_retaining_the_blanks() {
     assert_eq!(placements[2].placement_id, PlacementId::External(4));
     assert_eq!(placements[3].placement_id, PlacementId::External(5));
 }
+#[test]
+fn growing_rows_while_shrinking_columns_pulls_scrollback_down() {
+    let mut combined = Terminal::new(5, 2, 100);
+    combined.feed(b"1A\r\n2B\r\n3C\r\n");
+    let mut separate = combined.clone();
+    combined.resize(4, 4);
+    separate.resize(5, 4);
+    separate.resize(4, 4);
+    for terminal in [&combined, &separate] {
+        let screen = terminal.screen();
+        assert_eq!(screen.cursor.row, 3);
+        let viewport: Vec<_> = screen.viewport().map(|row| screen.row_text(row)).collect();
+        assert_eq!(viewport, ["1A", "2B", "3C", ""]);
+    }
+}
