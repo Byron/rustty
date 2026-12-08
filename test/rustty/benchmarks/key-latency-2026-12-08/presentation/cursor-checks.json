@@ -1,0 +1,180 @@
+{
+  "original-12-pane": {
+    "case": "cursor_blink_12_panes",
+    "elapsed_seconds": 30.00002725,
+    "focused_composed_index": 11,
+    "frames": 0,
+    "gpu_completion_measured": false,
+    "internal_focus": true,
+    "layer_activations": 0,
+    "layer_activations_total": 1,
+    "layer_active": true,
+    "layer_enabled": true,
+    "layer_updates": 50,
+    "lifecycle_error": "settled Quad Peek did not restore native progress",
+    "main_terminal_paints": 0,
+    "monitor": "Monitor #41053",
+    "native_keyboard_focus": false,
+    "outer_position": [
+      -3376,
+      996
+    ],
+    "pane_count": 12,
+    "pane_prepares": 0,
+    "passed": false,
+    "patch_pixels": [
+      908,
+      674,
+      269,
+      32
+    ],
+    "prepared_panes": 12,
+    "process_cpu_percent_of_one_core": 0.05758994768913085,
+    "process_cpu_seconds": 0.017277,
+    "renderer": "gpu \u2014 Apple M4 Max (Metal, IntegratedGpu)",
+    "scale_factor": 2.0,
+    "settle_seconds": 3,
+    "size_pixels": [
+      1200,
+      850
+    ],
+    "terminal_unchanged": true,
+    "visible_presentation_measured": false
+  },
+  "cursor-layer-on": {
+    "case": "cursor_blink_12_panes",
+    "elapsed_seconds": 30.000018709,
+    "focused_composed_index": 11,
+    "frames": 0,
+    "gpu_completion_measured": false,
+    "internal_focus": true,
+    "layer_activations": 0,
+    "layer_activations_total": 1,
+    "layer_active": true,
+    "layer_enabled": true,
+    "layer_updates": 50,
+    "lifecycle_error": "settled Quad Peek did not restore native progress",
+    "main_terminal_paints": 0,
+    "monitor": "Monitor #41053",
+    "native_keyboard_focus": false,
+    "outer_position": [
+      -3376,
+      996
+    ],
+    "pane_count": 12,
+    "pane_prepares": 0,
+    "passed": false,
+    "patch_pixels": [
+      908,
+      674,
+      269,
+      32
+    ],
+    "prepared_panes": 12,
+    "process_cpu_percent_of_one_core": 0.060723295464262174,
+    "process_cpu_seconds": 0.018217,
+    "renderer": "gpu \u2014 Apple M4 Max (Metal, IntegratedGpu)",
+    "scale_factor": 2.0,
+    "settle_seconds": 3,
+    "size_pixels": [
+      1200,
+      850
+    ],
+    "terminal_unchanged": true,
+    "visible_presentation_measured": false
+  },
+  "cursor-layer-off": {
+    "case": "cursor_blink_12_panes",
+    "elapsed_seconds": 30.000140334,
+    "focused_composed_index": 11,
+    "frames": 0,
+    "gpu_completion_measured": false,
+    "internal_focus": true,
+    "layer_activations": 0,
+    "layer_activations_total": 1,
+    "layer_active": true,
+    "layer_enabled": true,
+    "layer_updates": 51,
+    "lifecycle_error": "settled Quad Peek did not restore native progress",
+    "main_terminal_paints": 0,
+    "monitor": "Monitor #41053",
+    "native_keyboard_focus": false,
+    "outer_position": [
+      -3376,
+      996
+    ],
+    "pane_count": 12,
+    "pane_prepares": 0,
+    "passed": false,
+    "patch_pixels": [
+      908,
+      674,
+      269,
+      32
+    ],
+    "prepared_panes": 12,
+    "process_cpu_percent_of_one_core": 0.05478641038679616,
+    "process_cpu_seconds": 0.016436,
+    "renderer": "gpu \u2014 Apple M4 Max (Metal, IntegratedGpu)",
+    "scale_factor": 2.0,
+    "settle_seconds": 3,
+    "size_pixels": [
+      1200,
+      850
+    ],
+    "terminal_unchanged": true,
+    "visible_presentation_measured": false
+  },
+  "unsynchronized-1-pane": {
+    "case": "cursor_blink",
+    "elapsed_seconds": 30.00017775,
+    "focused_composed_index": 0,
+    "frames": 0,
+    "gpu_completion_measured": false,
+    "internal_focus": true,
+    "layer_activations": 0,
+    "layer_activations_total": 1,
+    "layer_active": true,
+    "layer_enabled": true,
+    "layer_updates": 50,
+    "lifecycle_checks": [
+      "content-retires-layer",
+      "capture-includes-cursor",
+      "capture-matches-ordinary",
+      "synchronized-visible-phase",
+      "popup-retires-layer",
+      "synchronized-release",
+      "retirement-burst-latency",
+      "retirement-drawable-capacity",
+      "warm-tab-switches"
+    ],
+    "main_terminal_paints": 0,
+    "monitor": "Monitor #41053",
+    "native_keyboard_focus": false,
+    "outer_position": [
+      -3376,
+      996
+    ],
+    "pane_count": 1,
+    "pane_prepares": 0,
+    "passed": true,
+    "patch_pixels": [
+      8,
+      254,
+      1097,
+      31
+    ],
+    "prepared_panes": 1,
+    "process_cpu_percent_of_one_core": 0.051863026044904025,
+    "process_cpu_seconds": 0.015559,
+    "renderer": "gpu \u2014 Apple M4 Max (Metal, IntegratedGpu)",
+    "scale_factor": 2.0,
+    "settle_seconds": 3,
+    "size_pixels": [
+      1200,
+      850
+    ],
+    "terminal_unchanged": true,
+    "visible_presentation_measured": false
+  }
+}
