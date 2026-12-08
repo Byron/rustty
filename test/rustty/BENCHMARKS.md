@@ -70,6 +70,17 @@ the timed region.
 cargo run --release --offline -p rustty-vt --example scrollback-search -- config.json
 ```
 
+The `accessibility-text` example rebuilds a prepared viewport's AccessKit tree
+and compares it with a cached tree. Pass JSON with `mode` set to `noop` or `text`,
+and optionally set `data` to a saved VT corpus, `terminal_cols`, `terminal_rows`,
+and `loops`. With no corpus, it uses the same styled, wide-character input as the
+Ghostty benchmark. Each loop walks or rebuilds the viewport 100 times without
+opening a native window or running an assistive technology client.
+
+```sh
+cargo run --release --offline -p rustty-app --example accessibility-text -- config.json
+```
+
 ## Final checkpoint
 
 The retained core is `90930fa13` (step 49). The later wide-store, temporary-text
