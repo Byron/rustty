@@ -65,7 +65,7 @@ fn narrowing_with_more_active_rows_counts_continuations_at_the_active_boundary()
 }
 
 #[test]
-fn reflow_copies_source_prompt_metadata_to_each_destination_segment() {
+fn reflow_preserves_only_the_first_prompt_start() {
     for (kind, expected) in [
         ("i", SemanticContent::Prompt),
         ("s", SemanticContent::Input),
@@ -74,8 +74,20 @@ fn reflow_copies_source_prompt_metadata_to_each_destination_segment() {
         terminal
             .feed(format!("\x1b]133;A;redraw=0\x07\x1b]133;P;k={kind}\x07abcdefghij").as_bytes());
         terminal.resize(4, 4);
-        for (row, text) in terminal.screen().rows().take(3).zip(["abcd", "efgh", "ij"]) {
-            assert_eq!(row.semantic, expected);
+        for (index, (row, text)) in terminal
+            .screen()
+            .rows()
+            .zip(["abcd", "efgh", "ij"])
+            .enumerate()
+        {
+            assert_eq!(
+                row.semantic,
+                if index == 0 {
+                    expected
+                } else {
+                    SemanticContent::Input
+                }
+            );
             assert_eq!(terminal.screen().row_text(row), text);
         }
         let bytes = snapshot::encode_to_vec(&terminal).unwrap();

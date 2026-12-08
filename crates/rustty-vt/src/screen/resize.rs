@@ -196,7 +196,15 @@ impl Screen {
         }
     }
 
-    pub(crate) fn resize(&mut self, cols: usize, rows: usize, reflow: bool, tmux: bool) {
+    pub(crate) fn resize(
+        &mut self,
+        cols: usize,
+        rows: usize,
+        reflow: bool,
+        tmux: bool,
+        prompt_redraw: PromptRedraw,
+    ) {
+        let prompt_start = self.prompt_redraw_start(prompt_redraw);
         self.extra_cursors.resize(cols, rows);
         if cols != self.columns {
             if reflow && let Some(history) = &mut self.tmux_history {
@@ -295,6 +303,7 @@ impl Screen {
             self.apply_reflow_row(line);
             let mut exposed_rows = 1;
             let (mut x, mut written_rows) = (0usize, 0usize);
+            let mut blanking = false;
             let mut spare = None;
             while let Some(source_page) = source_pages.pages.pop_front() {
                 let capacity = source_page.adjusted_capacity(cols as u16, true);
@@ -302,9 +311,19 @@ impl Screen {
                 let mut style_cache = None;
                 for source_row in 0..usize::from(source_page.rows) {
                     let old = source_page.row(source_row);
+                    let blank_row = blanking || prompt_start == Some(old.id);
+                    if blank_row && x > 0 {
+                        self.apply_reflow_row(line);
+                        output.push(line);
+                        line = self.reflow_row_state();
+                        x = 0;
+                    }
+                    blanking = blank_row && prompt_redraw == PromptRedraw::All;
                     let unmanaged = !source_page.headers[source_row].has(RowHeader::MANAGED);
                     wanted.clear();
-                    let mut used = if tmux && self.tmux_capture_known {
+                    let mut used = if blank_row {
+                        0
+                    } else if tmux && self.tmux_capture_known {
                         self.tmux_capture_rows
                             .get(&old.id)
                             .map_or(0, |bounds| bounds.0)
@@ -343,7 +362,7 @@ impl Screen {
                         keep_pin(point);
                     }
                     if old.id == old_cursor.row {
-                        if !tmux {
+                        if !tmux && !blank_row {
                             used = used.max(old_cursor.col + 1);
                         }
                         wanted.push(old_cursor.col);
@@ -351,7 +370,7 @@ impl Screen {
                     if old.semantic != SemanticContent::Output {
                         used = used.max(1);
                     }
-                    if used == 0 && old.wrap_continuation {
+                    if used == 0 && old.wrap_continuation && !blank_row {
                         continue;
                     }
                     let graphics_start = graphics_points.partition_point(|p| p.0 < old.id);
@@ -371,6 +390,33 @@ impl Screen {
                     if tmux {
                         wanted.push(0);
                     }
+                    if blank_row {
+                        // The shell redraws this row at its original height after SIGWINCH.
+                        line.semantic = old.semantic;
+                        if used > 0 || !wanted.is_empty() {
+                            self.ensure_reflow_row(
+                                &output,
+                                line,
+                                capacity,
+                                &mut spare,
+                                &mut exposed_rows,
+                            );
+                            self.apply_reflow_row(line);
+                            written_rows = output.len() + 1;
+                        }
+                        for &col in &wanted {
+                            map.insert(
+                                (old.id, col),
+                                GridPoint {
+                                    row: line.id,
+                                    col: col.min(cols - 1),
+                                },
+                            );
+                        }
+                        output.push(line);
+                        line = self.reflow_row_state();
+                        continue;
+                    }
                     wanted.sort_unstable();
                     wanted.dedup();
                     let mut next_point = 0;
@@ -380,7 +426,10 @@ impl Screen {
                             next_point += 1;
                         }
                     };
-                    line.semantic = old.semantic;
+                    if !old.wrap_continuation || x == 0 || line.semantic == SemanticContent::Output
+                    {
+                        line.semantic = old.semantic;
+                    }
                     if used > 0 {
                         self.ensure_reflow_row(
                             &output,
@@ -463,7 +512,10 @@ impl Screen {
                             self.apply_reflow_row(line);
                             output.push(line);
                             line = self.reflow_row_state();
-                            line.semantic = old.semantic;
+                            line.semantic = match old.semantic {
+                                SemanticContent::Prompt => SemanticContent::Input,
+                                semantic => semantic,
+                            };
                             line.continuation = true;
                             x = 0;
                             self.ensure_reflow_row(
@@ -703,6 +755,11 @@ impl Screen {
             self.resize_height(cols, old_rows, rows, mapped_cursor, saved_point, tmux);
         }
         self.height = rows;
+        if (cols == old_cols || !reflow)
+            && let Some(start) = prompt_start.and_then(|id| self.row_index_by_id(id))
+        {
+            self.clear_prompt_for_redraw(start, prompt_redraw);
+        }
         while self.pages.total_rows() < rows {
             let id = self.next_row_id();
             self.grow_row(id, Color::Default, rows);

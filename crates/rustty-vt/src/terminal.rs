@@ -803,11 +803,17 @@ impl Terminal {
             rows.into(),
             self.modes.dec(7),
             self.tmux_graphics,
+            prompt_redraw,
         );
-        self.primary.clear_prompt_for_redraw(prompt_redraw);
         self.primary.sync_cursor_resources();
         if let Some(alt) = &mut self.alternate {
-            alt.resize(cols.into(), rows.into(), false, self.tmux_graphics);
+            alt.resize(
+                cols.into(),
+                rows.into(),
+                false,
+                self.tmux_graphics,
+                PromptRedraw::None,
+            );
             alt.sync_cursor_resources();
         }
         if cols != self.cols {
