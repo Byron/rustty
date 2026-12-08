@@ -27,7 +27,7 @@ fn encode(page: &Page) -> Vec<u8> {
 
 fn decode(payload: &[u8]) -> Page {
     Decoder::new(std::io::empty(), DecodeOptions::default())
-        .decode_page(payload)
+        .decode_page(payload, false)
         .unwrap()
 }
 
