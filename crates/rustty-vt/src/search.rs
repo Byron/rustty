@@ -487,6 +487,7 @@ impl Screen {
 /// Compile once at config load; cached results are scoped to logical-line text.
 pub struct LinkMatcher {
     patterns: Vec<Regex>,
+    trim_paths: bool,
     cache: HashMap<u64, (String, Vec<Range<usize>>)>,
 }
 
@@ -497,6 +498,7 @@ impl LinkMatcher {
                 .into_iter()
                 .map(|p| Regex::new(&p))
                 .collect::<Result<_, _>>()?,
+            trim_paths: false,
             cache: HashMap::new(),
         })
     }
@@ -721,8 +723,19 @@ impl LinkMatcher {
                     .patterns
                     .iter()
                     .flat_map(|pattern| pattern.find_iter(&line.text))
-                    .filter(|m| !m.is_empty())
-                    .map(|m| m.range())
+                    .filter_map(|m| {
+                        let mut text = m.as_str();
+                        if self.trim_paths && !text.contains("://") {
+                            text = text.trim_end_matches('?');
+                            if !text.ends_with("/.") && !text.ends_with("/..") {
+                                text = text.trim_end_matches(['.', '?']);
+                            }
+                            if matches!(text, "/" | "~/" | "./" | "../") {
+                                return None;
+                            }
+                        }
+                        (!text.is_empty()).then_some(m.start()..m.start() + text.len())
+                    })
                     .collect();
             }
             // Text can stay identical while reflow or wide-cell edits change
@@ -788,12 +801,14 @@ impl Default for LinkMatcher {
     fn default() -> Self {
         // Keep URLs and paths in one regex so URL paths aren't separate links.
         // ponytail: paths stop at spaces; quoted/escaped spaces need a path parser.
-        Self::new([concat!(
+        let mut matcher = Self::new([concat!(
             r#"(?i)(?-u:\b)(?:https?|ftp|file|mailto|ssh)://[^\s<>\x00-\x1f\x7f\"']+"#,
-            r"|\b{start-half}(?:~?/|\.{1,2}/|[\w.-]+/)[\w./~@%+?#=-]*[\w/~@%+?#=-]",
+            r"|\b{start-half}(?:~?/|\.{1,2}/|[\w.-]+/)[\w./~@%+?#=-]+",
         )
         .to_owned()])
-        .unwrap()
+        .unwrap();
+        matcher.trim_paths = true;
+        matcher
     }
 }
 
@@ -1181,6 +1196,54 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn default_path_links_exclude_sentence_punctuation_and_keep_dot_segments() {
+        let mut terminal = Terminal::new(19, 20, 10);
+        for line in [
+            "See /etc/hosts?",
+            "Wrote ./out/report.pdf.",
+            "Loading /usr/share/foo...",
+            "Edit src/main.zig!",
+            "see /etc/hosts; then reload",
+            "cd ../../..",
+            "ls ~/.",
+            "ls /tmp/..?",
+            "path /tmp/a?b",
+            "url https://example.org/path?q=1?",
+        ] {
+            terminal.feed(line.as_bytes());
+            terminal.feed(b"\r\n");
+        }
+        let screen = terminal.screen();
+        let mut matcher = LinkMatcher::default();
+        let links = matcher.links(screen);
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| link.uri.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "/etc/hosts",
+                "./out/report.pdf",
+                "/usr/share/foo",
+                "src/main.zig",
+                "/etc/hosts",
+                "../../..",
+                "~/.",
+                "/tmp/..",
+                "/tmp/a?b",
+                "https://example.org/path?q=1?"
+            ]
+        );
+        let punctuation = screen.point(0, "See /etc/hosts".len()).unwrap();
+        assert!(matcher.link_at(screen, punctuation).is_none());
+        let mut custom = LinkMatcher::new([r"/etc/hosts\?".to_owned()]).unwrap();
+        assert_eq!(
+            custom.link_at(screen, punctuation).unwrap().uri,
+            "/etc/hosts?"
+        );
     }
 
     #[test]
