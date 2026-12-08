@@ -932,16 +932,18 @@ timeout; leaving the pane or moving the pointer restarts the interval.
 
 ### macOS key-to-echo benchmark
 
-Run on an unlocked desktop with the display under test set as the primary display.
-The benchmark opens a temporary window without taking keyboard focus, then sends
-AppKit key events to its own view. A disposable PTY echoes the input. Ten warmup
-keys precede 100 measured presses at either 30 or 100 ms spacing.
+Run on an unlocked desktop. The benchmark opens a temporary window without
+taking keyboard focus, then sends AppKit key events to its own view. A disposable
+PTY echoes the input. Ten warmup keys precede 100 measured presses at either 30
+or 100 ms spacing. The default display is the primary display. Set
+`RUSTTY_SMOKE_KEY_LATENCY_DISPLAY=builtin` to sample the internal panel.
 
 ```sh
 cargo build --release --offline -p rustty-app --bin rustty
 for interval in 100 30; do
   output=$(mktemp -d)
   RUSTTY_SMOKE_DIR="$output" RUSTTY_SMOKE_KEY_LATENCY="$interval" \
+    RUSTTY_SMOKE_KEY_LATENCY_DISPLAY=builtin \
     target/release/rustty --config-default-files=false --renderer=gpu
   echo "$output/key-latency.json"
 done

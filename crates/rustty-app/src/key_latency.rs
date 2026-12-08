@@ -7,6 +7,7 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindowOcclusionState};
+use objc2_core_graphics::CGDisplayIsBuiltin;
 use objc2_foundation::{NSPoint, NSString};
 use objc2_metal::MTLDrawable;
 use objc2_quartz_core::{CACurrentMediaTime, CAMetalLayer};
@@ -19,7 +20,10 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
-use winit::event::ElementState;
+use winit::{
+    event::ElementState, event_loop::ActiveEventLoop, monitor::MonitorHandle,
+    platform::macos::MonitorHandleExtMacOS,
+};
 
 const READY: &str = "Rustty key latency";
 const WARMUP: usize = 10;
@@ -53,6 +57,7 @@ struct Target {
 
 pub(super) struct Benchmark {
     interval: Duration,
+    builtin: bool,
     origin: f64,
     target: Option<Target>,
     keys: Vec<Key>,
@@ -68,14 +73,33 @@ impl Benchmark {
             Err(std::env::VarError::NotPresent) => return Ok(None),
             _ => return Err("RUSTTY_SMOKE_KEY_LATENCY must be 30 or 100 milliseconds".into()),
         };
+        let builtin = match std::env::var("RUSTTY_SMOKE_KEY_LATENCY_DISPLAY").as_deref() {
+            Ok("builtin") => true,
+            Ok("primary") | Err(std::env::VarError::NotPresent) => false,
+            _ => return Err("RUSTTY_SMOKE_KEY_LATENCY_DISPLAY must be builtin or primary".into()),
+        };
         Ok(Some(Self {
             interval: Duration::from_millis(interval),
+            builtin,
             origin: CACurrentMediaTime(),
             target: None,
             keys: Vec::with_capacity(WARMUP + SAMPLES),
             frames: Arc::new(Mutex::new(Vec::with_capacity(3 * (WARMUP + SAMPLES)))),
             output_seen: 0,
         }))
+    }
+
+    pub(super) fn monitor(&self, event_loop: &ActiveEventLoop) -> Result<MonitorHandle> {
+        if self.builtin {
+            event_loop
+                .available_monitors()
+                .find(is_builtin)
+                .ok_or_else(|| "no built-in display for key latency sampling".into())
+        } else {
+            event_loop
+                .primary_monitor()
+                .ok_or_else(|| "no primary display for key latency sampling".into())
+        }
     }
 
     pub(super) fn step(
@@ -254,6 +278,10 @@ impl Benchmark {
             .iter()
             .filter(|frame| (first..=last).contains(&frame.draw_started_s));
         let monitor = host.window.current_monitor();
+        let monitor_builtin = monitor.as_ref().map(is_builtin);
+        if self.builtin && monitor_builtin != Some(true) {
+            return Err("key latency window was outside the built-in display".into());
+        }
         let size = host.window.inner_size();
         let received_to_present = samples.iter().map(|sample| sample.key_to_present_ms);
         let report = serde_json::json!({
@@ -261,6 +289,7 @@ impl Benchmark {
             "warmup_keys": WARMUP,
             "interval_ms": self.interval.as_millis(),
             "monitor": monitor.as_ref().and_then(|monitor| monitor.name()),
+            "monitor_builtin": monitor_builtin,
             "refresh_millihertz": monitor.and_then(|monitor| monitor.refresh_rate_millihertz()),
             "size_pixels": [size.width, size.height],
             "columns": self.target.as_ref().unwrap().columns,
@@ -282,6 +311,10 @@ impl Benchmark {
         )?;
         Ok(true)
     }
+}
+
+fn is_builtin(monitor: &MonitorHandle) -> bool {
+    CGDisplayIsBuiltin(monitor.native_id())
 }
 
 /// The echo occupies the blank rows after the readiness line.

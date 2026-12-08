@@ -2700,7 +2700,7 @@ impl App {
         let key_latency = self
             .smoke
             .as_ref()
-            .is_some_and(|smoke| smoke.key_latency.is_some());
+            .and_then(|smoke| smoke.key_latency.as_ref());
         let attributes = Window::default_attributes()
             .with_title("Rustty")
             .with_active(activate)
@@ -2714,7 +2714,7 @@ impl App {
             .with_min_inner_size(MIN_WINDOW_SIZE)
             .with_transparent(config.background_opacity < 1.0);
         #[cfg(target_os = "macos")]
-        let attributes = if key_latency {
+        let attributes = if key_latency.is_some() {
             attributes
                 .with_title("Rustty Key Latency")
                 .with_window_level(winit::window::WindowLevel::AlwaysOnTop)
@@ -2755,10 +2755,9 @@ impl App {
         #[cfg(target_os = "macos")]
         if self.smoke.is_some()
             && !self.background_smoke
-            && let Some(monitor) = if key_latency {
-                event_loop.primary_monitor()
-            } else {
-                smoke::monitor(event_loop)
+            && let Some(monitor) = match key_latency {
+                Some(probe) => Some(probe.monitor(event_loop)?),
+                None => smoke::monitor(event_loop),
             }
         {
             let position = monitor.position().to_logical::<f64>(monitor.scale_factor());
