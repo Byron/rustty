@@ -2705,9 +2705,15 @@ impl Terminal {
                 markers.remove(&id);
             }
         }
-        for y in start..end {
+        self.erase_rows(start..end, cursor.style.background, protected);
+        self.screen_mut().cursor.pending_wrap = false;
+        self.changed();
+    }
+
+    fn erase_rows(&mut self, rows: std::ops::Range<usize>, background: Color, protected: bool) {
+        for y in rows {
             self.screen_mut()
-                .erase_row_cells(y, 0, usize::MAX, cursor.style.background, protected);
+                .erase_row_cells(y, 0, usize::MAX, background, protected);
             let row = self.screen().row(y);
             if !protected
                 && (row.wrapped || row.wrap_continuation || row.semantic != SemanticContent::Output)
@@ -2717,8 +2723,33 @@ impl Terminal {
                 header.set_semantic(SemanticContent::Output);
             }
         }
-        self.screen_mut().cursor.pending_wrap = false;
-        self.changed();
+    }
+
+    /// Clear the screen and history. Return whether the shell should redraw its prompt.
+    pub fn clear_from_host(&mut self) -> Option<bool> {
+        if self.alternate_active {
+            return None;
+        }
+        let cursor = &self.screen().cursor;
+        let row = cursor.row;
+        let prompt = cursor.semantic != SemanticContent::Output
+            || self.screen().row(row).semantic != SemanticContent::Output;
+        self.screen_mut().selection = None;
+        if prompt {
+            self.erase_display(2, false);
+            // A prompt erase can save the active screen into history.
+            self.erase_display(3, false);
+        } else {
+            self.erase_display(3, false);
+            self.ensure_active_columns();
+            self.erase_rows(0..row, Color::Default, false);
+            let cell = [
+                self.width_px / u32::from(self.cols),
+                self.height_px / u32::from(self.rows),
+            ];
+            self.screen_mut().clear_visible_images(cell, false);
+        }
+        Some(prompt)
     }
 
     fn scroll_clear(&mut self) {
