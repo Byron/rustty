@@ -11,6 +11,11 @@ description = "The Rustty desktop terminal application."
 name = "rustty"
 path = "src/main.rs"
 
+[[example]]
+name = "accessibility-text"
+path = "../../test/rustty/accessibility-text.rs"
+test = true
+
 [[test]]
 name = "native_panel"
 path = "tests/native_panel.rs"
