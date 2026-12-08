@@ -344,6 +344,9 @@ On macOS, `copy-on-select` defaults to `primary`, which copies into Rustty’s
 selection pasteboard. Use `clipboard` to copy to the system clipboard, `both`
 to copy to both, or `none` to disable copying on selection.
 
+Closing the active tab focuses its right neighbor by default. Set
+`window-close-tab-focus = left` to prefer the left neighbor.
+
 Rustty loads its own configuration when present, otherwise Ghostty Local settings,
 then stable Ghostty settings. `rustty --config-info` reports the selected files.
 Own settings can be stored in `~/.config/rustty/rustty.txt` or

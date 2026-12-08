@@ -1,5 +1,5 @@
 //! Window/tab/split state, independent of native windows and running processes.
-use rustty::config::{Direction, Modifiers};
+use rustty::config::{Direction, Modifiers, WindowCloseTabFocus};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, OpenOptions};
@@ -1320,6 +1320,18 @@ pub struct WindowState {
     pub quick: bool,
 }
 
+impl WindowState {
+    pub fn close_tab(&mut self, index: usize, focus: WindowCloseTabFocus) {
+        self.tabs.remove(index);
+        if self.active_tab > index
+            || (self.active_tab == index && focus == WindowCloseTabFocus::Left)
+        {
+            self.active_tab = self.active_tab.saturating_sub(1);
+        }
+        self.active_tab = self.active_tab.min(self.tabs.len().saturating_sub(1));
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedAttachment {
     pub endpoint: PathBuf,
@@ -1606,6 +1618,10 @@ impl Workspace {
         std::mem::replace(self, previous)
     }
     pub fn close_pane(&mut self, pane: Id) -> bool {
+        self.close_pane_with_tab_focus(pane, WindowCloseTabFocus::Right)
+    }
+
+    pub fn close_pane_with_tab_focus(&mut self, pane: Id, focus: WindowCloseTabFocus) -> bool {
         let Some((window, tab)) = self.windows.iter().enumerate().find_map(|(w, window)| {
             window
                 .tabs
@@ -1617,14 +1633,9 @@ impl Workspace {
         };
         let window_state = &mut self.windows[window];
         if !window_state.tabs[tab].close(pane) {
-            window_state.tabs.remove(tab);
+            window_state.close_tab(tab, focus);
             if window_state.tabs.is_empty() {
                 self.windows.remove(window);
-            } else if window_state.active_tab >= tab {
-                window_state.active_tab = window_state
-                    .active_tab
-                    .saturating_sub(1)
-                    .min(window_state.tabs.len() - 1);
             }
         }
         self.reconcile_deck_positions();
@@ -2955,6 +2966,31 @@ mod tests {
         assert_eq!(layout[&8].height, 0.5);
         assert_eq!(layout[&4].height, 0.25);
         assert_eq!(layout[&10].height, 0.25);
+    }
+
+    #[test]
+    fn closing_tabs_respects_neighbor_preference_and_keeps_background_focus() {
+        use WindowCloseTabFocus::{Left, Right};
+        for (focus, active, closed, expected) in [
+            (Left, 1, 1, 10),
+            (Right, 1, 1, 12),
+            (Left, 0, 0, 11),
+            (Right, 2, 2, 11),
+            (Right, 1, 0, 11),
+            (Left, 1, 2, 11),
+        ] {
+            let mut window = WindowState {
+                id: 1,
+                tabs: (10..13)
+                    .map(|id| Tab::new(id, id + 10, PathBuf::from("/tmp")))
+                    .collect(),
+                active_tab: active,
+                frame: [0.0; 4],
+                quick: false,
+            };
+            window.close_tab(closed, focus);
+            assert_eq!(window.tabs[window.active_tab].id, expected);
+        }
     }
 
     #[test]
