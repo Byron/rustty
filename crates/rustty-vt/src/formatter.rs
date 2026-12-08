@@ -952,8 +952,25 @@ fn hyperlink_open(out: &mut Vec<u8>, id: Option<&crate::HyperlinkId>, uri: &[u8]
         }
         Format::Html => {
             out.extend_from_slice(b"<a href=\"");
-            for &byte in uri {
-                html_char(out, char::from(byte));
+            let allowed = [b"http://".as_slice(), b"https://", b"mailto:", b"file://"];
+            if allowed.iter().any(|prefix| {
+                uri.get(..prefix.len())
+                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case(prefix))
+            }) {
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                for &byte in uri {
+                    if (0x21..=0x7e).contains(&byte) {
+                        html_char(out, char::from(byte));
+                    } else {
+                        out.extend_from_slice(&[
+                            b'%',
+                            HEX[usize::from(byte >> 4)],
+                            HEX[usize::from(byte & 0xf)],
+                        ]);
+                    }
+                }
+            } else {
+                out.push(b'#');
             }
             out.extend_from_slice(b"\">");
         }
