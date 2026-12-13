@@ -397,12 +397,17 @@ impl Attachment {
             {
                 self.pending_session = None;
             }
-            self.status = Some("The daemon was replaced; select a session to attach".into());
+            if !self.open_all {
+                self.status = Some("The daemon was replaced; select a session to attach".into());
+            }
         }
         self.instance = instance;
         if self.open_all {
-            self.selected
-                .extend(graph.sessions.iter().map(|session| session.id));
+            for session in &graph.sessions {
+                if !self.copying_session(session.id, &session.name) {
+                    self.selected.insert(session.id);
+                }
+            }
             self.open_all = self.temporary() && graph.sessions.is_empty();
         }
         if let Some(pending) = &self.pending_session
@@ -1254,7 +1259,7 @@ impl App {
             let _ = connection.watch_server();
             let entry = &mut self.tmuxx[index];
             entry.restore = entry.saved_attachments(&self.workspace);
-            entry.open_all |= entry.instance.is_empty() && entry.restore.is_empty();
+            entry.open_all = true;
             entry.connection = Some(connection);
             entry.environment = environment;
             entry.monitoring = false;
@@ -2643,6 +2648,7 @@ mod tests {
         let pending = entry.pending_session.as_mut().unwrap();
         pending.submitted = true;
         pending.copying = true;
+        entry.open_all = true;
         entry.observe_graph(&graph, "daemon".into());
         assert!(entry.copying_session(7, "copy"));
         assert!(entry.selected.is_empty(), "partial copies must stay hidden");
@@ -3020,6 +3026,17 @@ mod tests {
         entry.observe_graph(&graph(&[(7, "work"), (8, "new")]), "daemon-a".into());
         assert!(entry.selected.is_empty());
         assert!(!entry.waiting_for_window());
+
+        entry.open_all = true;
+        entry.observe_graph(&graph(&[(8, "replacement")]), "daemon-b".into());
+        assert_eq!(entry.selected, BTreeSet::from([8]));
+        assert!(entry.status.is_none());
+
+        entry.open_all = true;
+        entry.observe_graph(&graph(&[]), "daemon-b".into());
+        assert!(!entry.waiting_for_window());
+        entry.observe_graph(&graph(&[(9, "later")]), "daemon-b".into());
+        assert!(entry.selected.is_empty());
 
         let mut temporary = Attachment::new(Source::Embedded("unused.native".into()), None, true);
         temporary.observe_graph(&graph(&[]), "embedded".into());

@@ -1047,11 +1047,11 @@ last window closes.
 
 Local servers remain in the menu after **Disconnect**, closing their last local
 window, or terminating all sessions. Rustty releases their terminal snapshots
-and keeps a lightweight management connection. Choose **Reconnect** to browse
-the sessions again. **Stop Idle Server…** is available when the connection count
-is zero; the server checks again before stopping, so a client connecting while
-the confirmation is open prevents shutdown. Stopping also ends any programs
-still running in detached sessions.
+and keeps a lightweight management connection. Choose **Reconnect** to open the
+server's existing sessions in Rustty windows. **Stop Idle Server…** is available
+when the connection count is zero. The server checks again before stopping, so a
+client connecting while the confirmation is open prevents shutdown. Stopping also
+ends any programs still running in detached sessions.
 
 Temporary and persistent native servers show live connection counts without
 transferring terminal contents. Counts include GUI, window-size, and CLI

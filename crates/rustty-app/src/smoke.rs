@@ -1,6 +1,6 @@
 //! Opt-in native integration check; all shells and saved state are test-owned.
 use super::*;
-use std::fs;
+use std::{collections::BTreeSet, fs};
 
 #[path = "cursors_smoke.rs"]
 mod cursors_smoke;
@@ -698,6 +698,7 @@ impl Smoke {
                     "tmuxx-theme-scope",
                     "tmuxx-theme-picker",
                     "tmuxx-server-management",
+                    "tmuxx-reconnect-opens-sessions",
                     "tmuxx-fit-window",
                     "tmuxx-secondary-selection",
                     "tmuxx-disconnected-input",
@@ -3210,30 +3211,56 @@ pub(super) fn check_tmuxx_management(
         {
             return Err("closing the last disconnected window retained automatic reconnect".into());
         }
-        app.tmuxx_menu_command(tmuxx_host::MenuCommand::Reconnect(target.clone()));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            app.refresh_tmuxx(event_loop);
-            if let Some(reconnected) = app.tmuxx[0].connection.as_ref().and_then(Connection::graph)
-            {
-                if !app.tmuxx[0].selected.is_empty()
-                    || app.workspace.windows.len() != workspace.windows.len()
-                    || reconnected.sessions.len() != graph.sessions.len()
-                    || !reconnected
-                        .panes
-                        .iter()
-                        .map(|pane| pane.id)
-                        .eq(graph.panes.iter().map(|pane| pane.id))
+        let reopen_windows = |app: &mut App| -> Result<()> {
+            app.native_tmuxx_command(
+                event_loop,
+                tmuxx_host::MenuCommand::Reconnect(target.clone()),
+            );
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                app.refresh_tmuxx(event_loop);
+                let entry = app
+                    .tmuxx
+                    .first()
+                    .ok_or("Reconnect removed the local server")?;
+                if let Some(connection) = entry.view_connection()
+                    && let Some(reconnected) = connection.graph()
                 {
-                    return Err("disconnected close killed a session or reopened a window".into());
+                    if connection.instance() != target.instance
+                        || !reconnected
+                            .sessions
+                            .iter()
+                            .map(|s| (s.id, &s.name))
+                            .eq(graph.sessions.iter().map(|s| (s.id, &s.name)))
+                        || !reconnected
+                            .panes
+                            .iter()
+                            .map(|pane| pane.id)
+                            .eq(graph.panes.iter().map(|pane| pane.id))
+                        || entry.selected != BTreeSet::from(sessions)
+                        || app.workspace.windows.len() != workspace.windows.len() + sessions.len()
+                        || app
+                            .windows
+                            .values()
+                            .filter(|host| entry.mapping.sessions.contains_key(&host.id))
+                            .count()
+                            != sessions.len()
+                    {
+                        return Err(
+                            "Reconnect did not open one window per existing tmuxx session".into(),
+                        );
+                    }
+                    return Ok(());
                 }
-                break;
+                if Instant::now() >= deadline {
+                    return Err(
+                        format!("management smoke reconnect timed out: {:?}", app.errors).into(),
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(5));
             }
-            if Instant::now() >= deadline {
-                return Err("disconnected-close smoke could not manually reconnect".into());
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        };
+        reopen_windows(app)?;
         app.tmuxx_menu_command(tmuxx_host::MenuCommand::Disconnect(target.clone()));
         let deadline = Instant::now() + Duration::from_secs(10);
         let connections = loop {
@@ -3302,47 +3329,7 @@ pub(super) fn check_tmuxx_management(
         {
             return Err("Disconnect retained the selection fixture's native views".into());
         }
-        app.tmuxx_menu_command(tmuxx_host::MenuCommand::Reconnect(target.clone()));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            let entry = app
-                .tmuxx
-                .first()
-                .ok_or("Reconnect removed the local server")?;
-            if let Some(connection) = &entry.connection
-                && let Some(reconnected) = connection.graph()
-            {
-                if entry.monitoring
-                    || !entry.selected.is_empty()
-                    || connection.instance() != target.instance
-                    || !reconnected
-                        .sessions
-                        .iter()
-                        .map(|session| (&session.name, session.id))
-                        .eq(graph
-                            .sessions
-                            .iter()
-                            .map(|session| (&session.name, session.id)))
-                    || !reconnected
-                        .panes
-                        .iter()
-                        .map(|pane| pane.id)
-                        .eq(graph.panes.iter().map(|pane| pane.id))
-                {
-                    return Err(
-                        "Reconnect changed the owner, sessions, panes, or opened windows".into(),
-                    );
-                }
-                break;
-            }
-            if Instant::now() >= deadline {
-                return Err(
-                    format!("management smoke reconnect timed out: {:?}", app.errors).into(),
-                );
-            }
-            app.refresh_tmuxx(event_loop);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        reopen_windows(app)?;
         if owner.connection.as_ref().unwrap().is_closed() || !app.errors.is_empty() {
             return Err(format!(
                 "management smoke stopped the owner or reported errors: {:?}",
@@ -3443,7 +3430,7 @@ pub(super) fn check_tmuxx_management(
     app.sync_tmuxx_menu();
     result?;
     eprintln!(
-        "Native smoke: server menus retained live counts without snapshots; reconnect preserved sessions and idle stop reported a clean shutdown"
+        "Native smoke: server menus kept live counts, reconnect reopened both session windows, and idle shutdown passed"
     );
     Ok(())
 }
