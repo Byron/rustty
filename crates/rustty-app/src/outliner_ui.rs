@@ -5,6 +5,7 @@ use crate::{
     workspace::Id,
 };
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use rustty::vt::agent::State as AgentState;
 
 pub mod hover;
 use std::ops::Range;
@@ -12,6 +13,17 @@ use std::ops::Range;
 const ROW_HEIGHT: f32 = 30.0;
 const ICON_SIZE: f32 = 20.0;
 const AGENT_ICON_SIZE: f32 = 16.0;
+const AGENT_FILTER_SIZE: f32 = 22.0;
+const AGENT_FILTER_GAP: f32 = 4.0;
+const AGENT_STATES: [AgentState; 7] = [
+    AgentState::NeedsInput,
+    AgentState::Working,
+    AgentState::Done,
+    AgentState::Idle,
+    AgentState::Error,
+    AgentState::Paused,
+    AgentState::Unknown,
+];
 const CRUMB_PADDING: f32 = 6.0;
 const CRUMB_ICON_GAP: f32 = 6.0;
 const INDENT: f32 = 18.0;
@@ -75,6 +87,7 @@ pub struct SearchState {
     pub open: bool,
     pub query: String,
     pub agents_only: bool,
+    agent_states: Vec<AgentState>,
     selected_pane: Option<Id>,
     request_focus: bool,
 }
@@ -200,58 +213,158 @@ impl SearchState {
     }
 }
 
-fn header(ui: &mut egui::Ui, pinned: bool, agents_only: &mut bool) -> bool {
+fn paint_filter_button(
+    ui: &egui::Ui,
+    response: egui::Response,
+    selected: bool,
+    label: &str,
+) -> Stroke {
+    let visuals = ui.style().interact_selectable(&response, selected);
+    if selected || response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(response.rect, 3, visuals.bg_fill);
+        ui.painter().rect_stroke(
+            response.rect,
+            3,
+            visuals.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, label)
+    });
+    response.on_hover_text(label);
+    visuals.fg_stroke
+}
+
+fn agent_filter_buttons(
+    ui: &mut egui::Ui,
+    states: &[AgentState],
+    search: &mut SearchState,
+) -> bool {
     let mut changed = false;
+    for &state in states.iter().rev() {
+        let label = agent_state_label(state);
+        let (_, rect) = ui.allocate_space(Vec2::splat(AGENT_FILTER_SIZE));
+        let response = ui.interact(
+            rect,
+            egui::Id::new(("outliner-agent-state-filter", label)),
+            Sense::click(),
+        );
+        if response.clicked() {
+            if let Some(index) = search
+                .agent_states
+                .iter()
+                .position(|&active| active == state)
+            {
+                search.agent_states.remove(index);
+            } else {
+                search.agent_states.push(state);
+            }
+            changed = true;
+        }
+        paint_filter_button(ui, response, search.agent_states.contains(&state), label);
+        crate::deck::paint_state(ui.painter(), rect.shrink(3.0), state);
+    }
+
+    let (_, rect) = ui.allocate_space(Vec2::splat(AGENT_FILTER_SIZE));
+    let response = ui.interact(rect, egui::Id::new("outliner-agent-filter"), Sense::click());
+    if response.clicked() {
+        search.agents_only = !search.agents_only;
+        changed = true;
+    }
+    let stroke = paint_filter_button(
+        ui,
+        response,
+        search.agents_only,
+        "Show only panels with agents",
+    );
+    let icon = rect.shrink(5.0);
+    let center = icon.center();
+    ui.painter().add(egui::Shape::closed_line(
+        vec![
+            icon.left_top(),
+            icon.right_top(),
+            Pos2::new(center.x + 2.0, center.y + 1.0),
+            Pos2::new(center.x + 2.0, icon.bottom()),
+            Pos2::new(center.x - 2.0, icon.bottom()),
+            Pos2::new(center.x - 2.0, center.y + 1.0),
+        ],
+        stroke,
+    ));
+    changed
+}
+
+fn header(ui: &mut egui::Ui, rows: &[Row], pinned: bool, search: &mut SearchState) -> bool {
+    let states: Vec<_> = AGENT_STATES
+        .into_iter()
+        .filter(|&state| rows.iter().any(|row| row.agent_state == Some(state)))
+        .collect();
+    let selected_count = search.agent_states.len();
+    search.agent_states.retain(|state| states.contains(state));
+    let mut changed = search.agent_states.len() != selected_count;
+    let visible_states = if search.agents_only {
+        states.as_slice()
+    } else {
+        &[]
+    };
+    let controls_width =
+        AGENT_FILTER_SIZE + visible_states.len() as f32 * (AGENT_FILTER_SIZE + AGENT_FILTER_GAP);
+
+    let modifier = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    let active = ui.input(|input| input.modifiers.command);
+    let label = if active { "preview" } else { "hover" };
+    let hint = format!("{modifier}: {label}");
+    let small_font = egui::TextStyle::Small.resolve(ui.style());
+    let text_width = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), small_font.clone(), Color32::WHITE)
+            .size()
+            .x
+            .ceil()
+    };
+    let pinned_width = if pinned {
+        text_width("Pinned") + ui.spacing().item_spacing.x
+    } else {
+        0.0
+    };
+    let labels_fit = controls_width + pinned_width + text_width(&hint) + AGENT_FILTER_GAP
+        <= ui.available_width();
+    let paint_hint = |ui: &mut egui::Ui| {
+        ui.label(egui::RichText::new(&hint).small().color(if active {
+            ui.visuals().selection.stroke.color
+        } else {
+            ui.visuals().weak_text_color()
+        }))
+        .on_hover_text(format!("Hold {modifier} and hover to preview a panel. Release to return to the selected panel. Click to keep the new selection."));
+    };
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    if !labels_fit {
+        ui.horizontal(|ui| {
+            if pinned {
+                ui.label(egui::RichText::new("Pinned").small().weak());
+            }
+            ui.with_layout(layout, paint_hint);
+        });
+    }
     ui.horizontal(|ui| {
-        if pinned {
+        if labels_fit && pinned {
             ui.label(egui::RichText::new("Pinned").small().weak());
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let (_, rect) = ui.allocate_space(Vec2::splat(22.0));
-            let response =
-                ui.interact(rect, egui::Id::new("outliner-agent-filter"), Sense::click());
-            if response.clicked() {
-                *agents_only = !*agents_only;
-                changed = true;
-                ui.ctx().request_repaint();
+        ui.with_layout(layout, |ui| {
+            ui.spacing_mut().item_spacing.x = AGENT_FILTER_GAP;
+            changed |= agent_filter_buttons(ui, visible_states, search);
+            if labels_fit {
+                paint_hint(ui);
             }
-            let visuals = ui.style().interact_selectable(&response, *agents_only);
-            if *agents_only || response.hovered() || response.has_focus() {
-                ui.painter().rect_filled(rect, 3, visuals.bg_fill);
-                ui.painter()
-                    .rect_stroke(rect, 3, visuals.bg_stroke, egui::StrokeKind::Inside);
-            }
-            let icon = rect.shrink(5.0);
-            let center = icon.center();
-            ui.painter().add(egui::Shape::closed_line(
-                vec![
-                    icon.left_top(),
-                    icon.right_top(),
-                    Pos2::new(center.x + 2.0, center.y + 1.0),
-                    Pos2::new(center.x + 2.0, icon.bottom()),
-                    Pos2::new(center.x - 2.0, icon.bottom()),
-                    Pos2::new(center.x - 2.0, center.y + 1.0),
-                ],
-                visuals.fg_stroke,
-            ));
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::Button,
-                    ui.is_enabled(),
-                    *agents_only,
-                    "Show only panels with agents",
-                )
-            });
-            response.on_hover_text("Show only panels with agents");
-            let modifier = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
-            let active = ui.input(|input| input.modifiers.command);
-            let label = if active { "preview" } else { "hover" };
-            ui.label(egui::RichText::new(format!("{modifier}: {label}")).small().color(
-                if active { ui.visuals().selection.stroke.color } else { ui.visuals().weak_text_color() },
-            ))
-            .on_hover_text(format!("Hold {modifier} and hover to preview a panel. Release to return to the selected panel. Click to keep the new selection."));
         });
     });
+    if changed {
+        ui.ctx().request_repaint();
+    }
     changed
 }
 
@@ -417,7 +530,7 @@ pub fn contents(
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     let (accept, query_changed, navigation) = search.footer(ui);
     let paths = pinned_paths(rows, pinned_panes);
-    let filter_changed = header(ui, !paths.is_empty(), &mut search.agents_only);
+    let filter_changed = header(ui, rows, !paths.is_empty(), search);
     let mut results =
         (search.open || search.agents_only).then(|| crate::outliner::search(rows, &search.query));
     if search.agents_only
@@ -427,7 +540,10 @@ pub fn contents(
             result
                 .path
                 .last()
-                .is_some_and(|row| row.agent_state.is_some())
+                .and_then(|row| row.agent_state)
+                .is_some_and(|state| {
+                    search.agent_states.is_empty() || search.agent_states.contains(&state)
+                })
         });
     }
     let searching = search.open || search.agents_only;
@@ -1475,6 +1591,18 @@ fn paint_working(painter: &egui::Painter, mut rect: Rect, working: usize, color:
     rect
 }
 
+fn agent_state_label(state: AgentState) -> &'static str {
+    match state {
+        AgentState::Idle => "Idle",
+        AgentState::Working => "Working",
+        AgentState::NeedsInput => "Needs input",
+        AgentState::Done => "Done",
+        AgentState::Error => "Error",
+        AgentState::Paused => "Paused",
+        AgentState::Unknown => "Unknown",
+    }
+}
+
 fn description(row: &Row) -> String {
     let kind = match row.target {
         Target::Window(_) => "Window",
@@ -1490,17 +1618,8 @@ fn description(row: &Row) -> String {
         description.push('\n');
         description.push_str(status);
     } else if let Some(state) = row.agent_state {
-        use rustty::vt::agent::State;
         description.push_str(" · Agent: ");
-        description.push_str(match state {
-            State::Idle => "Idle",
-            State::Working => "Working",
-            State::NeedsInput => "Needs input",
-            State::Done => "Done",
-            State::Error => "Error",
-            State::Paused => "Paused",
-            State::Unknown => "Unknown",
-        });
+        description.push_str(agent_state_label(state));
     }
     if row.working > 0 {
         description.push_str(&format!(" · {} running", row.working));
@@ -2467,8 +2586,10 @@ mod tests {
             let context = egui::Context::default();
             let mut rows = navigation_rows();
             rows[3].agent_state = Some(rustty::vt::agent::State::Working);
+            rows[4].agent_state = Some(AgentState::Error);
             let mut search = SearchState {
                 agents_only: true,
+                agent_states: vec![AgentState::Error],
                 open: !query.is_empty(),
                 query: query.into(),
                 ..Default::default()
@@ -2514,8 +2635,6 @@ mod tests {
             );
         }
         let filter_id = egui::Id::new("outliner-agent-filter");
-        let filter = context.read_response(filter_id).unwrap();
-        assert!(filter.rect.right() > 380.0);
         let label = "Show only panels with agents";
         let node = &output
             .platform_output
@@ -2548,8 +2667,10 @@ mod tests {
         assert!(output.shapes.iter().any(|shape| matches!(
             &shape.shape, egui::Shape::Text(text) if text.galley.text() == "No matching panels"
         )));
+        let filter = context.viewport(|view| view.prev_pass.widgets.get(filter_id).unwrap().rect);
+        assert!(filter.right() > 380.0);
         assert_eq!(
-            search_click(&context, &rows, &mut search, filter.rect.center()),
+            search_click(&context, &rows, &mut search, filter.center()),
             Output::default()
         );
         assert!(!search.agents_only);
@@ -2571,6 +2692,133 @@ mod tests {
             },
         );
         assert!(search.agents_only);
+    }
+
+    #[test]
+    fn agent_state_toggles_filter_live_results_and_combine_with_search() {
+        let context = egui::Context::default();
+        let mut rows = navigation_rows();
+        rows[3].agent_state = Some(AgentState::Working);
+        rows[4].agent_state = Some(AgentState::Error);
+        rows[5].agent_state = Some(AgentState::Idle);
+        let mut search = SearchState::default();
+        let funnel = egui::Id::new("outliner-agent-filter");
+        let widget = |context: &egui::Context, id| {
+            context.viewport(|view| view.prev_pass.widgets.get(id).map(|widget| widget.rect))
+        };
+        let state_id =
+            |state| egui::Id::new(("outliner-agent-state-filter", agent_state_label(state)));
+        let state_button = |state| widget(&context, state_id(state));
+        let click = |rows: &[Row], search: &mut SearchState, id| {
+            search_click(
+                &context,
+                rows,
+                search,
+                widget(&context, id).unwrap().center(),
+            );
+            search_frame(&context, rows, &[], search, Default::default());
+        };
+        let visible = || {
+            [3_u64, 4, 5].map(|pane| {
+                widget(&context, egui::Id::new(("outliner-search-result", pane))).is_some()
+            })
+        };
+        search_frame(&context, &rows, &[], &mut search, Default::default());
+        assert!(state_button(AgentState::Working).is_none());
+        click(&rows, &mut search, funnel);
+        assert_eq!(visible(), [true, true, true]);
+        for state in AGENT_STATES {
+            assert_eq!(
+                state_button(state).is_some(),
+                rows.iter().any(|row| row.agent_state == Some(state))
+            );
+        }
+
+        let narrow = Rect::from_min_size(Pos2::ZERO, Vec2::new(220.0, 120.0));
+        let narrow_context = egui::Context::default();
+        let mut narrow_rows = rows.clone();
+        for state in [
+            AgentState::NeedsInput,
+            AgentState::Done,
+            AgentState::Paused,
+            AgentState::Unknown,
+        ] {
+            narrow_rows.push(Row {
+                target: Target::Pane {
+                    tab: 1,
+                    pane: narrow_rows.len() as Id,
+                },
+                agent_state: Some(state),
+                ..rows[3].clone()
+            });
+        }
+        search_frame(
+            &narrow_context,
+            &narrow_rows,
+            &[5],
+            &mut search,
+            egui::RawInput {
+                screen_rect: Some(narrow),
+                ..Default::default()
+            },
+        );
+        let narrow_funnel = widget(&narrow_context, funnel).unwrap();
+        assert!(narrow.contains_rect(narrow_funnel));
+        for state in AGENT_STATES {
+            let rect = widget(&narrow_context, state_id(state)).unwrap();
+            assert!(
+                narrow.contains_rect(rect)
+                    && rect.left() >= narrow_funnel.right()
+                    && rect.center().y == narrow_funnel.center().y,
+                "{state:?} is outside the filter row: {rect:?}"
+            );
+        }
+        click(&rows, &mut search, state_id(AgentState::Working));
+        assert_eq!(visible(), [true, false, false]);
+        click(&rows, &mut search, state_id(AgentState::Error));
+        assert_eq!(visible(), [true, true, false]);
+
+        rows[5].agent_state = Some(AgentState::Working);
+        search_frame(&context, &rows, &[], &mut search, Default::default());
+        assert_eq!(visible(), [true, true, true]);
+        search.start();
+        search.query = "Tracks".into();
+        search_frame(&context, &rows, &[], &mut search, Default::default());
+        assert_eq!(visible(), [false, false, true]);
+        assert!(state_button(AgentState::Idle).is_none());
+        assert!(state_button(AgentState::Error).is_some());
+        search.close();
+
+        click(&rows, &mut search, funnel);
+        assert!(state_button(AgentState::Working).is_none());
+        click(&rows, &mut search, funnel);
+        click(&rows, &mut search, state_id(AgentState::Working));
+        assert_eq!(visible(), [false, true, false]);
+        context.memory_mut(|memory| memory.request_focus(state_id(AgentState::Error)));
+        search_frame(
+            &context,
+            &rows,
+            &[],
+            &mut search,
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Space,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+        );
+        assert_eq!(visible(), [true, true, true]);
+
+        click(&rows, &mut search, state_id(AgentState::Error));
+        rows[4].agent_state = Some(AgentState::Paused);
+        search_frame(&context, &rows, &[], &mut search, Default::default());
+        assert!(state_button(AgentState::Error).is_none());
+        assert!(state_button(AgentState::Paused).is_some());
+        assert_eq!(visible(), [true, true, true]);
     }
 
     #[test]
@@ -4486,16 +4734,7 @@ mod tests {
 
     #[test]
     fn panel_rows_prefix_labels_with_agent_marks_and_leave_space() {
-        use rustty::vt::agent::State;
-        for state in [
-            State::Idle,
-            State::Working,
-            State::NeedsInput,
-            State::Done,
-            State::Error,
-            State::Paused,
-            State::Unknown,
-        ] {
+        for state in AGENT_STATES {
             for mode in ["window", "pin", "agents", "tree", "tab tree"] {
                 let context = egui::Context::default();
                 context.enable_accesskit();
@@ -4523,6 +4762,15 @@ mod tests {
                     .0
                 };
                 output.textures_delta.clear();
+                let label = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == "Tests" => Some(text),
+                        _ => None,
+                    })
+                    .unwrap();
+                let label_y = label.pos.y + label.galley.size().y / 2.0;
                 let color = rgb(crate::deck::state_color(Some(state)));
                 let mark = output
                     .shapes
@@ -4535,30 +4783,20 @@ mod tests {
                             }
                             _ => false,
                         };
-                        matches.then(|| {
-                            shape
-                                .shape
-                                .visual_bounding_rect()
-                                .intersect(shape.clip_rect)
-                        })
+                        let bounds = shape
+                            .shape
+                            .visual_bounding_rect()
+                            .intersect(shape.clip_rect);
+                        (matches && (bounds.center().y - label_y).abs() < ROW_HEIGHT / 2.0)
+                            .then_some(bounds)
                     })
                     .reduce(|left, right| left.union(right))
                     .expect("agent state is painted");
-                let label = output
-                    .shapes
-                    .iter()
-                    .find_map(|shape| match &shape.shape {
-                        egui::Shape::Text(text) if text.galley.text() == "Tests" => Some(text),
-                        _ => None,
-                    })
-                    .unwrap();
                 assert!(
                     label.pos.x - mark.right() >= CRUMB_ICON_GAP - 0.5,
                     "{mode}: {state:?}"
                 );
-                assert!(
-                    (mark.center().y - (label.pos.y + label.galley.size().y / 2.0)).abs() < 2.0
-                );
+                assert!((mark.center().y - label_y).abs() < 2.0);
                 assert!(description(&rows[3]).contains("Agent:"));
             }
         }

@@ -52,10 +52,13 @@ Without a connected dashboard, new agent questions, failures, and pauses produce
 system notifications instead. Click a notification to open its pane. Repeated
 status reports stay quiet; no Stream Deck configuration is required.
 
-The funnel icon at the right of the Outliner's “Pinned” line filters both pins
-and the hierarchy to panels with agents in any state. Matching panels appear
-without expanding their ancestors; switching the filter off restores the normal
-view with its expansion unchanged. Panel search also respects this filter.
+Turn on the Outliner funnel to show agent panels. Toggles appear to its right
+for states with at least one agent. Select one or more to show panels that match
+any selected state. When the last agent leaves a selected state, its toggle
+clears and disappears. With no states selected, the funnel shows all agent
+panels. The selection also applies to panel search. Pins stay visible. Turning
+the funnel off restores the hierarchy and keeps the selection for states that
+still have agents.
 
 Hover a tab to browse its quads and panels in an outliner inside the same window.
 Expand a quad with its disclosure arrow; click an entry to switch to it and zoom in.
