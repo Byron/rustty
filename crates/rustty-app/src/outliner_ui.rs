@@ -9,7 +9,7 @@ use rustty::vt::agent::State as AgentState;
 
 pub mod hover;
 mod icons;
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 const ROW_HEIGHT: f32 = 30.0;
 const ICON_SIZE: f32 = 20.0;
@@ -27,6 +27,7 @@ const AGENT_STATES: [AgentState; 7] = [
 ];
 const CRUMB_PADDING: f32 = 6.0;
 const CRUMB_ICON_GAP: f32 = 6.0;
+const CRUMB_HEIGHT: f32 = 26.0;
 const INDENT: f32 = 18.0;
 pub const TMUXX_TAG_WIDTH: f32 = 44.0;
 #[cfg(target_os = "windows")]
@@ -603,7 +604,12 @@ pub fn contents(
         .iter()
         .find(|(pane, _)| Some(*pane) == search.selected_pane)
         .map(|(_, target)| *target);
-    let mut output = pins(ui, &paths, pinned_panes, platform_accent);
+    let statuses = if searching || !paths.is_empty() {
+        panel_status_groups(rows)
+    } else {
+        HashMap::new()
+    };
+    let mut output = pins(ui, &paths, pinned_panes, platform_accent, &statuses);
     if selection_changed && !accept {
         output.preview = selected_target;
     }
@@ -618,9 +624,13 @@ pub fn contents(
             search.selected_pane,
             query_changed || selection_changed || filter_changed,
             platform_accent,
+            &statuses,
         );
         if let Some(Target::Pane { pane, .. }) = results.selected {
-            search.selected_pane = Some(pane);
+            search.selected_pane = panes
+                .iter()
+                .any(|(visible, _)| *visible == pane)
+                .then_some(pane);
             ui.ctx().request_repaint();
         }
         output.selected = results.selected.or(output.selected);
@@ -866,6 +876,7 @@ fn search_results(
     selected_pane: Option<Id>,
     changed: bool,
     platform_accent: [u8; 3],
+    statuses: &HashMap<Target, Vec<&Row>>,
 ) -> Output {
     let scroll = egui::ScrollArea::vertical()
         .id_salt("outliner-search-results")
@@ -929,17 +940,16 @@ fn search_results(
                 Some(Target::Window(_)) => &result.path[1..],
                 _ => &result.path,
             };
-            let interaction = breadcrumb_path(
+            let interaction = compact_path(
                 &mut child,
                 breadcrumb,
-                label_rect.width() - 6.0,
+                statuses,
                 Some(&result.highlights),
                 None,
-                None,
-                Some(LabelBackground {
+                LabelBackground {
                     fill: ui.visuals().panel_fill.blend(fill),
                     accent: rgb(TabAccent::new(row.color, platform_accent).background),
-                }),
+                },
             );
             if active && changed {
                 response.scroll_to_me(None);
@@ -956,13 +966,17 @@ fn search_results(
                     },
                 )
             });
-            if response.clicked() {
+            if let Some(selected) = interaction.selected {
+                output.selected = Some(selected);
+            } else if response.clicked() {
                 response.surrender_focus();
                 output.selected = Some(row.target);
             }
-            if response.hovered() || interaction.hovered.is_some() {
-                // A search breadcrumb represents its panel, including its non-clickable ancestors.
-                output.hovered = Some(row.target);
+            if let Some(hovered) = interaction
+                .hovered
+                .or(response.hovered().then_some(row.target))
+            {
+                output.hovered = Some(hovered);
             }
             if response.hovered() || response.is_tooltip_open() {
                 row_tooltip(response, row, "", row.tmuxx.as_deref());
@@ -977,6 +991,7 @@ fn pins(
     paths: &[Vec<Row>],
     pinned_panes: &[Id],
     platform_accent: [u8; 3],
+    statuses: &HashMap<Target, Vec<&Row>>,
 ) -> Output {
     let mut output = Output::default();
     if paths.is_empty() {
@@ -1167,21 +1182,20 @@ fn pins(
                     child.visuals_mut().override_text_color = Some(foreground);
                     child.visuals_mut().weak_text_color = Some(foreground);
                 }
-                let interaction = breadcrumb_path(
+                let interaction = compact_path(
                     &mut child,
                     path,
-                    crumb_rect.width(),
+                    statuses,
                     None,
                     quad_highlight,
-                    None,
-                    Some(LabelBackground {
+                    LabelBackground {
                         fill: if row.focused {
                             rgb(accent.background)
                         } else {
                             ui.visuals().panel_fill
                         },
                         accent: rgb(accent.background),
-                    }),
+                    },
                 );
                 output.selected = interaction.selected.or(output.selected);
                 output.hovered = interaction.hovered.or(output.hovered);
@@ -1357,7 +1371,7 @@ fn breadcrumb_path(
     let width = (widths.iter().sum::<f32>() + separator * (rows.len() - 1) as f32)
         .min(max_width)
         .min(ui.available_width());
-    let (_, bounds) = ui.allocate_space(Vec2::new(width, 26.0));
+    let (_, bounds) = ui.allocate_space(Vec2::new(width, CRUMB_HEIGHT));
     let separator = separator.min(width / rows.len() as f32);
     let available = (width - separator * (rows.len() - 1) as f32).max(0.0);
     // Give short names their space before sharing the rest among truncated names.
@@ -1466,6 +1480,162 @@ fn breadcrumb_path(
         }
         row_tooltip(response, row, "", None);
         x += width;
+    }
+    output
+}
+
+fn panel_status_groups(rows: &[Row]) -> HashMap<Target, Vec<&Row>> {
+    let mut groups = HashMap::<_, Vec<_>>::new();
+    let mut quads = Vec::<&Row>::new();
+    for row in rows {
+        while quads.last().is_some_and(|quad| quad.depth >= row.depth) {
+            quads.pop();
+        }
+        match row.target {
+            Target::Quad { .. } => quads.push(row),
+            Target::Pane { tab, .. }
+                if row.agent_state.is_some() || !row.metadata_icons.is_empty() =>
+            {
+                let parent = quads.last().map_or(Target::Tab(tab), |quad| quad.target);
+                groups.entry(parent).or_default().push(row);
+            }
+            _ => {}
+        }
+    }
+    groups
+}
+
+fn compact_path(
+    ui: &mut egui::Ui,
+    path: &[Row],
+    statuses: &HashMap<Target, Vec<&Row>>,
+    highlights: Option<&[Range<usize>]>,
+    pin_highlight: Option<(Rect, TabAccent, egui::layers::ShapeIdx)>,
+    background: LabelBackground,
+) -> Output {
+    let [parents @ .., row] = path else {
+        return Output::default();
+    };
+    let Target::Pane { tab, .. } = row.target else {
+        return Output::default();
+    };
+    let parent = match parents.last().map(|row| row.target) {
+        Some(quad @ Target::Quad { .. }) => quad,
+        _ => Target::Tab(tab),
+    };
+    let max_width = ui.available_width();
+    // shortcut: sibling icons get at most half the row, revisit if large groups need overflow navigation.
+    let budget = max_width / 2.0 - CRUMB_ICON_GAP;
+    let mut remaining = budget;
+    let mut buttons = Vec::new();
+    for sibling in statuses.get(&parent).into_iter().flatten() {
+        if remaining <= CRUMB_ICON_GAP {
+            break;
+        }
+        if sibling.target == row.target {
+            continue;
+        }
+        let agent_width = if sibling.agent_state.is_some() {
+            AGENT_ICON_SIZE
+        } else {
+            0.0
+        };
+        let gap = if agent_width > 0.0 {
+            CRUMB_ICON_GAP
+        } else {
+            0.0
+        };
+        let icons = icons::Icons::layout(
+            ui,
+            &sibling.metadata_icons,
+            remaining - CRUMB_ICON_GAP - agent_width - gap,
+        );
+        let content = agent_width
+            + if icons.width > 0.0 {
+                gap + icons.width
+            } else {
+                0.0
+            };
+        let width = content + CRUMB_ICON_GAP;
+        if content > 0.0 && width <= remaining {
+            buttons.push((sibling, icons, agent_width + gap, width));
+            remaining -= width;
+        }
+    }
+    let reserved = if buttons.is_empty() {
+        0.0
+    } else {
+        budget - remaining + CRUMB_ICON_GAP
+    };
+    let mut output = breadcrumb_path(
+        ui,
+        path,
+        max_width - reserved,
+        highlights,
+        pin_highlight,
+        None,
+        Some(background),
+    );
+    if highlights.is_some() && output.hovered.is_some() {
+        output.hovered = Some(row.target);
+    }
+    let mut left = ui.min_rect().right() + CRUMB_ICON_GAP;
+    let top = ui.min_rect().top();
+    let foreground = ui.visuals().text_color();
+    for (sibling, icons, metadata_offset, width) in buttons {
+        let rect = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, CRUMB_HEIGHT));
+        ui.expand_to_include_rect(rect);
+        let response = ui.interact(
+            rect,
+            ui.id().with(("sibling-status", sibling.target)),
+            Sense::click(),
+        );
+        if response.hovered() || response.has_focus() {
+            ui.painter().rect_stroke(
+                rect.shrink(0.5),
+                3,
+                Stroke::new(1.0, foreground),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let icon_left = left + CRUMB_ICON_GAP / 2.0;
+        if let Some(state) = sibling.agent_state {
+            crate::deck::paint_state(
+                ui.painter(),
+                Rect::from_center_size(
+                    Pos2::new(icon_left + AGENT_ICON_SIZE / 2.0, rect.center().y),
+                    Vec2::splat(AGENT_ICON_SIZE),
+                ),
+                state,
+            );
+        }
+        icons.paint(
+            ui.painter(),
+            icon_left + metadata_offset,
+            rect.center().y,
+            foreground,
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                ui.is_enabled(),
+                format!("Focus sibling {}", description(sibling)),
+            )
+        });
+        if response.clicked() {
+            response.surrender_focus();
+            output.selected = Some(sibling.target);
+        }
+        if response.hovered() {
+            output.hovered = Some(sibling.target);
+        }
+        row_tooltip(
+            response.on_hover_cursor(egui::CursorIcon::PointingHand),
+            sibling,
+            "",
+            None,
+        );
+        left = rect.right();
     }
     output
 }
@@ -2584,7 +2754,13 @@ mod tests {
             2
         );
         let mut output = context.run_ui(egui::RawInput::default(), |ui| {
-            pins(ui, &pinned_paths(&rows, &[3]), &[3], [210, 110, 70]);
+            pins(
+                ui,
+                &pinned_paths(&rows, &[3]),
+                &[3],
+                [210, 110, 70],
+                &panel_status_groups(&rows),
+            );
         });
         output.textures_delta.clear();
         assert_eq!(
@@ -4363,7 +4539,13 @@ mod tests {
                 },
                 |root| {
                     egui::CentralPanel::default().show(root, |ui| {
-                        pins(ui, &paths, &[2, 4, 22], [210, 110, 70]);
+                        pins(
+                            ui,
+                            &paths,
+                            &[2, 4, 22],
+                            [210, 110, 70],
+                            &panel_status_groups(&rows),
+                        );
                     });
                 },
             );
@@ -5400,10 +5582,23 @@ mod tests {
                     .read_response(egui::Id::new(("outliner-search-result", pane)))
                     .unwrap()
                     .rect;
+                let label = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text)
+                            if text.galley.text() == "Same" && rect.contains(text.pos) =>
+                        {
+                            Some(text)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
                 let color = rgb(crate::deck::state_color(row.agent_state));
                 let marks: Vec<_> = output.shapes.iter().filter(|shape| {
+                    let bounds = shape.shape.visual_bounding_rect();
                     matches!(&shape.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == color)
-                        && rect.contains(shape.shape.visual_bounding_rect().center())
+                        && rect.contains(bounds.center()) && bounds.right() < label.pos.x
                 }).collect();
                 assert_eq!(
                     marks.len(),
@@ -5421,10 +5616,122 @@ mod tests {
                     );
                 }
                 assert_eq!(
-                    search_click(&context, &rows, &mut search, rect.center()).selected,
+                    search_click(
+                        &context,
+                        &rows,
+                        &mut search,
+                        label.pos + label.galley.size() / 2.0
+                    )
+                    .selected,
                     Some(row.target)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn compact_rows_focus_the_panel_behind_each_sibling_status() {
+        for (pinned, flat) in [(false, false), (true, false), (false, true)] {
+            let context = egui::Context::default();
+            context.enable_accesskit();
+            let mut rows = navigation_rows();
+            let mut panels = rows.split_off(3);
+            panels[0].agent_state = Some(AgentState::Working);
+            panels[1].agent_state = Some(AgentState::Idle);
+            panels[2].metadata_icons = "+".into();
+            if flat {
+                rows.truncate(1);
+                for row in &mut panels {
+                    row.depth = 1;
+                }
+            }
+            let outside = Row {
+                target: Target::Pane { tab: 1, pane: 6 },
+                depth: 2,
+                label: "Outside the quad".into(),
+                ..panels[1].clone()
+            };
+            rows.extend_from_slice(&panels);
+            if !flat {
+                rows.push(outside.clone());
+            }
+            let mut search = SearchState {
+                agents_only: !pinned,
+                agent_states: vec![AgentState::Working],
+                ..Default::default()
+            };
+            let mut frame = |events| {
+                search_frame(
+                    &context,
+                    &rows,
+                    if pinned { &[3] } else { &[] },
+                    &mut search,
+                    egui::RawInput {
+                        screen_rect: pinned
+                            .then(|| Rect::from_min_size(Pos2::ZERO, Vec2::new(220.0, 420.0))),
+                        events,
+                        ..Default::default()
+                    },
+                )
+            };
+            frame(Vec::new());
+            let (output, _, _) = frame(Vec::new());
+            let button = |row| node(&output, &format!("Focus sibling {}", description(row)));
+            assert!(button(&panels[0]).is_none());
+            assert!(button(&outside).is_none());
+            if !pinned {
+                assert!(node(&output, "Search result: Tasks").is_none());
+            }
+            let row_rect = context
+                .read_response(egui::Id::new((
+                    if pinned {
+                        "outliner-pin-drop"
+                    } else {
+                        "outliner-search-result"
+                    },
+                    3_u64,
+                )))
+                .unwrap()
+                .rect;
+            for sibling in &panels[1..] {
+                let button = button(sibling).unwrap();
+                assert_eq!(button.role(), egui::accesskit::Role::Button);
+                let bounds = button.bounds().unwrap();
+                let rect = Rect::from_min_max(
+                    Pos2::new(bounds.x0 as f32, bounds.y0 as f32),
+                    Pos2::new(bounds.x1 as f32, bounds.y1 as f32),
+                );
+                assert!(row_rect.contains_rect(rect));
+                assert!(output.shapes.iter().any(|shape| {
+                    rect.contains(shape.shape.visual_bounding_rect().center())
+                        && match &shape.shape {
+                            egui::Shape::Circle(circle) => {
+                                sibling.agent_state.is_some()
+                                    && circle.fill
+                                        == rgb(crate::deck::state_color(sibling.agent_state))
+                            }
+                            egui::Shape::Text(text) => text.galley.text() == sibling.metadata_icons,
+                            _ => false,
+                        }
+                }));
+                let pos = rect.center();
+                assert_eq!(
+                    frame(vec![egui::Event::PointerMoved(pos)]).1.hovered,
+                    Some(sibling.target)
+                );
+                for pressed in [true, false] {
+                    let result = frame(vec![egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    }])
+                    .1;
+                    assert_eq!(result.selected, (!pressed).then_some(sibling.target));
+                    assert_eq!(result.unpin, None);
+                }
+            }
+            assert_eq!(search.selected_pane, None);
         }
     }
 

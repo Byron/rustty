@@ -116,6 +116,11 @@ Every panel has its own row in the tree and search results, even when names matc
 Clicking anywhere in a result's breadcrumb selects that panel. Pins retain their
 individual entries and order.
 
+Pins and filtered results also show agent status and configured metadata icons
+for sibling panels after the breadcrumb as space allows. Siblings share the
+same quad, or the same tab when there is no quad. Hover an icon to identify its
+panel, and click it to focus that panel even when it is hidden by the filter.
+
 `Ctrl+N` and `Ctrl+P` select the next or previous match, wrapping at either end.
 The terminal follows selection changes while keyboard input stays in the Outliner.
 Opening search or editing the query does not select a result or change terminal
