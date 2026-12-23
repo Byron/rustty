@@ -28,6 +28,8 @@ const CRUMB_PADDING: f32 = 6.0;
 const CRUMB_ICON_GAP: f32 = 6.0;
 const INDENT: f32 = 18.0;
 pub const TMUXX_TAG_WIDTH: f32 = 44.0;
+#[cfg(target_os = "windows")]
+pub const BOLD_UI_FONT: &str = "system-ui-bold";
 
 pub fn tmuxx_tag_width(ui: &egui::Ui, label: &str, max_width: f32) -> f32 {
     let text_width = ui
@@ -375,6 +377,7 @@ pub fn tab_contents(
     pinned_panes: &[Id],
     platform_accent: [u8; 3],
 ) -> Option<Target> {
+    let bold_font = bold_label_font(ui);
     let rows = crate::outliner::pinned_first(rows, pinned_panes);
     let pinned: std::collections::HashSet<_> = pinned_paths(&rows, pinned_panes)
         .into_iter()
@@ -490,7 +493,21 @@ pub fn tab_contents(
                 }
                 label = paint_working(ui.painter(), label, row.working, foreground);
                 label.min.x = label.min.x.min(label.max.x);
-                paint_label(ui, &row.label, label, label.left(), foreground, &[]);
+                paint_label(
+                    ui,
+                    &row.label,
+                    label,
+                    label.left(),
+                    foreground,
+                    &[],
+                    Some((
+                        &bold_font,
+                        LabelBackground {
+                            fill: ui.visuals().window_fill().blend(fill),
+                            accent: rgb(accent.background),
+                        },
+                    )),
+                );
                 let pin_note = if is_pinned {
                     if branch {
                         " · Contains pinned panels"
@@ -528,6 +545,7 @@ pub fn contents(
     search: &mut SearchState,
     platform_accent: [u8; 3],
 ) -> Output {
+    let bold_font = bold_label_font(ui);
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     let (accept, query_changed, navigation) = search.footer(ui);
     let paths = pinned_paths(rows, pinned_panes);
@@ -598,6 +616,7 @@ pub fn contents(
             results.as_deref().unwrap_or_default(),
             search.selected_pane,
             query_changed || selection_changed || filter_changed,
+            platform_accent,
         );
         if let Some(Target::Pane { pane, .. }) = results.selected {
             search.selected_pane = Some(pane);
@@ -779,7 +798,21 @@ pub fn contents(
                     ui.visuals().weak_text_color()
                 });
                 if !matches!(row.target, Target::Quad { .. }) || !expansion.is_open(row.target) {
-                    paint_label(ui, &row.label, label_rect, text_left, foreground, &[]);
+                    paint_label(
+                        ui,
+                        &row.label,
+                        label_rect,
+                        text_left,
+                        foreground,
+                        &[],
+                        Some((
+                            &bold_font,
+                            LabelBackground {
+                                fill: ui.visuals().panel_fill.blend(fill),
+                                accent: accent_color,
+                            },
+                        )),
+                    );
                 }
                 if (changed || selection_changed) && focus == Some(index)
                     && !ui.input(|input| input.modifiers.command)
@@ -831,6 +864,7 @@ fn search_results(
     results: &[crate::outliner::SearchResult],
     selected_pane: Option<Id>,
     changed: bool,
+    platform_accent: [u8; 3],
 ) -> Output {
     let scroll = egui::ScrollArea::vertical()
         .id_salt("outliner-search-results")
@@ -862,19 +896,22 @@ fn search_results(
                 Sense::click(),
             );
             let active = selected_pane == Some(pane);
+            let color = ui.visuals().text_color();
+            let fill = if active {
+                color.gamma_multiply(0.12)
+            } else if response.hovered() || response.has_focus() {
+                ui.visuals().widgets.hovered.bg_fill
+            } else {
+                Color32::TRANSPARENT
+            };
+            ui.painter().rect_filled(rect, 3, fill);
             if active {
-                let color = ui.visuals().text_color();
-                ui.painter()
-                    .rect_filled(rect, 3, color.gamma_multiply(0.12));
                 ui.painter().rect_stroke(
                     rect.shrink(0.5),
                     3,
                     Stroke::new(1.0, color),
                     egui::StrokeKind::Inside,
                 );
-            } else if response.hovered() || response.has_focus() {
-                ui.painter()
-                    .rect_filled(rect, 3, ui.visuals().widgets.hovered.bg_fill);
             }
             let label_rect = paint_working(
                 ui.painter(),
@@ -898,6 +935,10 @@ fn search_results(
                 Some(&result.highlights),
                 None,
                 None,
+                Some(LabelBackground {
+                    fill: ui.visuals().panel_fill.blend(fill),
+                    accent: rgb(TabAccent::new(row.color, platform_accent).background),
+                }),
             );
             if active && changed {
                 response.scroll_to_me(None);
@@ -1125,11 +1166,21 @@ fn pins(
                     child.visuals_mut().override_text_color = Some(foreground);
                     child.visuals_mut().weak_text_color = Some(foreground);
                 }
-                let interaction = breadcrumb_with_pin_highlight(
+                let interaction = breadcrumb_path(
                     &mut child,
                     path,
                     crumb_rect.width(),
+                    None,
                     quad_highlight,
+                    None,
+                    Some(LabelBackground {
+                        fill: if row.focused {
+                            rgb(accent.background)
+                        } else {
+                            ui.visuals().panel_fill
+                        },
+                        accent: rgb(accent.background),
+                    }),
                 );
                 output.selected = interaction.selected.or(output.selected);
                 output.hovered = interaction.hovered.or(output.hovered);
@@ -1220,7 +1271,7 @@ pub fn breadcrumb(ui: &mut egui::Ui, rows: &[Row], max_width: f32) -> Option<Tar
     ui.scope(|ui| {
         let accent = ui.visuals().selection.bg_fill;
         let background = ui.painter().add(egui::Shape::Noop);
-        let selected = breadcrumb_path(ui, rows, max_width, None, None, Some(accent));
+        let selected = breadcrumb_path(ui, rows, max_width, None, None, Some(accent), None);
         ui.painter().set(
             background,
             egui::Shape::rect_filled(ui.min_rect(), 4, accent.gamma_multiply(0.15)),
@@ -1230,15 +1281,6 @@ pub fn breadcrumb(ui: &mut egui::Ui, rows: &[Row], max_width: f32) -> Option<Tar
     .inner
 }
 
-fn breadcrumb_with_pin_highlight(
-    ui: &mut egui::Ui,
-    rows: &[Row],
-    max_width: f32,
-    pin_highlight: Option<(Rect, TabAccent, egui::layers::ShapeIdx)>,
-) -> Output {
-    breadcrumb_path(ui, rows, max_width, None, pin_highlight, None)
-}
-
 fn breadcrumb_path(
     ui: &mut egui::Ui,
     rows: &[Row],
@@ -1246,10 +1288,13 @@ fn breadcrumb_path(
     highlights: Option<&[Range<usize>]>,
     pin_highlight: Option<(Rect, TabAccent, egui::layers::ShapeIdx)>,
     label_color: Option<Color32>,
+    label_background: Option<LabelBackground>,
 ) -> Output {
     if rows.is_empty() || max_width <= 0.0 {
         return Output::default();
     }
+    let bold_font = label_background.map(|_| bold_label_font(ui));
+    let suffix = bold_font.as_ref().zip(label_background);
     let pin_highlight = pin_highlight.and_then(|(rect, accent, shape)| {
         rows.iter()
             .position(|row| row.ancestor && matches!(row.target, Target::Quad { .. }))
@@ -1285,7 +1330,7 @@ fn breadcrumb_path(
         .zip(&labels)
         .map(|(row, label)| {
             ui.painter()
-                .layout_no_wrap(label.clone(), FontId::proportional(13.0), foreground)
+                .layout_job(label_job(label, foreground, &[], suffix))
                 .size()
                 .x
                 + 2.0 * CRUMB_PADDING
@@ -1319,11 +1364,9 @@ fn breadcrumb_path(
     let mut x = bounds.left();
     let mut output = Output::default();
     for (index, row) in rows.iter().enumerate() {
-        let foreground = pin_highlight
-            .filter(|(quad, ..)| index <= *quad)
-            .map_or(foreground, |(_, _, accent, _)| rgb(accent.foreground));
-        let weak_foreground = pin_highlight
-            .filter(|(quad, ..)| index <= *quad)
+        let highlight = pin_highlight.filter(|(quad, ..)| index <= *quad);
+        let foreground = highlight.map_or(foreground, |(_, _, accent, _)| rgb(accent.foreground));
+        let weak_foreground = highlight
             .map_or(ui.visuals().weak_text_color(), |(_, _, accent, _)| {
                 rgb(accent.foreground)
             });
@@ -1392,6 +1435,12 @@ fn breadcrumb_path(
             } else {
                 &[]
             },
+            suffix.map(|(font, mut background)| {
+                if let Some((_, _, accent, _)) = highlight {
+                    background.fill = rgb(accent.background);
+                }
+                (font, background)
+            }),
         );
         response.widget_info(|| {
             egui::WidgetInfo::labeled(
@@ -1449,6 +1498,142 @@ fn paint_row_icons(painter: &egui::Painter, rect: Rect, row: &Row, foreground: C
     }
 }
 
+fn bold_label_font(_ui: &egui::Ui) -> FontId {
+    #[cfg(target_os = "windows")]
+    {
+        let family = egui::FontFamily::Name(BOLD_UI_FONT.into());
+        if _ui.fonts(|fonts| fonts.definitions().families.contains_key(&family)) {
+            return FontId::new(13.0, family);
+        }
+    }
+    FontId::proportional(13.0)
+}
+
+#[derive(Clone, Copy)]
+struct LabelBackground {
+    fill: Color32,
+    accent: Color32,
+}
+
+impl LabelBackground {
+    fn suffix_colors(self, search_fill: Color32) -> (Color32, Color32) {
+        const CYAN: [Color32; 2] = [
+            Color32::from_rgb(0, 70, 93),
+            Color32::from_rgb(148, 228, 250),
+        ];
+        const AMBER: [Color32; 2] = [
+            Color32::from_rgb(105, 56, 0),
+            Color32::from_rgb(255, 205, 120),
+        ];
+        let accent = egui::ecolor::Hsva::from(self.accent);
+        let distance = |color| {
+            let delta = (accent.h - egui::ecolor::Hsva::from(color).h).abs();
+            delta.min(1.0 - delta)
+        };
+        let [dark, light] = if accent.s < 0.15 || distance(CYAN[1]) >= distance(AMBER[1]) {
+            CYAN
+        } else {
+            AMBER
+        };
+        let background = self.fill.blend(search_fill);
+        let dark_contrast = contrast(dark, background);
+        let light_contrast = contrast(light, background);
+        let (text, backing, ratio) = if dark_contrast >= light_contrast {
+            (dark, light, dark_contrast)
+        } else {
+            (light, dark, light_contrast)
+        };
+        // Mid-tone fills can make both colored text variants hard to read.
+        (text, if ratio >= 4.5 { search_fill } else { backing })
+    }
+}
+
+fn contrast(foreground: Color32, background: Color32) -> f32 {
+    let luminance = |color| {
+        let [r, g, b, _] = egui::Rgba::from(color).to_array();
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let a = luminance(foreground);
+    let b = luminance(background);
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn label_job(
+    label: &str,
+    foreground: Color32,
+    highlights: &[Range<usize>],
+    suffix: Option<(&FontId, LabelBackground)>,
+) -> egui::text::LayoutJob {
+    let mut suffixes = Vec::new();
+    if suffix.is_some() {
+        let mut offset = 0;
+        for item in label.split_inclusive(',') {
+            let name = item.trim_end_matches(',').trim_end();
+            if let Some((prefix, suffix)) = name.rsplit_once('.')
+                && !prefix.trim().is_empty()
+                && !suffix.is_empty()
+            {
+                suffixes.push(offset + prefix.len() + 1..offset + name.len());
+            }
+            offset += item.len();
+        }
+    }
+
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        label.to_owned(),
+        FontId::proportional(13.0),
+        foreground,
+    );
+    if suffixes.is_empty() && highlights.is_empty() {
+        return job;
+    }
+    let mut boundaries = vec![0, label.len()];
+    boundaries.extend(
+        suffixes
+            .iter()
+            .chain(highlights)
+            .flat_map(|range| [range.start, range.end]),
+    );
+    boundaries.sort_unstable();
+    boundaries.dedup();
+    let base = job.sections[0].format.clone();
+    job.sections = boundaries
+        .windows(2)
+        .map(|bounds| {
+            let start = bounds[0];
+            let contains = |ranges: &[Range<usize>]| {
+                ranges
+                    .get(ranges.partition_point(|range| range.end <= start))
+                    .is_some_and(|range| range.contains(&start))
+            };
+            let mut format = base.clone();
+            let matched = contains(highlights);
+            if matched {
+                format.background = foreground.gamma_multiply(0.15);
+            }
+            if let Some((font, background)) = suffix
+                && contains(&suffixes)
+            {
+                format.font_id = font.clone();
+                format.coords.push("wght", 700.0);
+                (format.color, format.background) = background.suffix_colors(format.background);
+                if format.background.a() == 255 {
+                    format.expand_bg = 0.0;
+                }
+            }
+            if matched {
+                format.underline = Stroke::new(1.0, format.color);
+            }
+            egui::text::LayoutSection {
+                leading_space: 0.0,
+                byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(bounds[1]),
+                format,
+            }
+        })
+        .collect();
+    job
+}
+
 fn paint_label(
     ui: &egui::Ui,
     label: &str,
@@ -1456,49 +1641,13 @@ fn paint_label(
     left: f32,
     foreground: Color32,
     highlights: &[Range<usize>],
+    suffix: Option<(&FontId, LabelBackground)>,
 ) {
     let width = (rect.right() - left - 6.0).max(0.0);
     if width == 0.0 {
         return;
     }
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        label.to_owned(),
-        FontId::proportional(13.0),
-        foreground,
-    );
-    if !highlights.is_empty() {
-        let format = job.sections[0].format.clone();
-        job.sections.clear();
-        let mut start = 0;
-        for highlight in highlights {
-            if start < highlight.start {
-                job.sections.push(egui::text::LayoutSection {
-                    leading_space: 0.0,
-                    byte_range: egui::text::ByteIndex(start)
-                        ..egui::text::ByteIndex(highlight.start),
-                    format: format.clone(),
-                });
-            }
-            job.sections.push(egui::text::LayoutSection {
-                leading_space: 0.0,
-                byte_range: egui::text::ByteIndex(highlight.start)
-                    ..egui::text::ByteIndex(highlight.end),
-                format: egui::TextFormat {
-                    background: foreground.gamma_multiply(0.15),
-                    underline: Stroke::new(1.0, foreground),
-                    ..format.clone()
-                },
-            });
-            start = highlight.end;
-        }
-        if start < label.len() {
-            job.sections.push(egui::text::LayoutSection {
-                leading_space: 0.0,
-                byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(label.len()),
-                format,
-            });
-        }
-    }
+    let mut job = label_job(label, foreground, highlights, suffix);
     job.wrap.max_width = width;
     job.wrap.max_rows = 1;
     let galley = ui.painter().layout_job(job);
@@ -3467,6 +3616,104 @@ mod tests {
                 > 96.0
         );
         assert_eq!(search.query, "pa");
+    }
+
+    #[test]
+    fn outliner_styles_each_dotted_suffix_and_keeps_search_highlights() {
+        let font = FontId::proportional(13.0);
+        let weight = egui::epaint::text::VariationCoords::new([("wght", 700.0)]);
+        let label = "WebKit, git-million.git.git-million-status-testing, gitoxide.fsmonitor-support, .config, rust, ends.";
+        let context = egui::Context::default();
+        let mut rows = rows();
+        rows[2].label = label.into();
+        let (output, _) = frame(&context, &rows, Vec::new(), false);
+        let text = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => Some(text),
+                _ => None,
+            })
+            .expect("collapsed quad label");
+        let foreground = text.galley.job.sections[0].format.color;
+        let bold: Vec<_> = text
+            .galley
+            .job
+            .sections
+            .iter()
+            .filter_map(|section| {
+                let bold = section.format.coords == weight;
+                assert_eq!(section.format.color != foreground, bold);
+                bold.then(|| &label[section.byte_range.start.0..section.byte_range.end.0])
+            })
+            .collect();
+        assert_eq!(bold, ["git-million-status-testing", "fsmonitor-support"]);
+
+        let label = "src.ßeta";
+        let job = label_job(
+            label,
+            Color32::WHITE,
+            std::slice::from_ref(&(2..6)),
+            Some((
+                &font,
+                LabelBackground {
+                    fill: Color32::BLACK,
+                    accent: Color32::GREEN,
+                },
+            )),
+        );
+        let styles: Vec<_> = job
+            .sections
+            .iter()
+            .map(|section| {
+                (
+                    &label[section.byte_range.start.0..section.byte_range.end.0],
+                    section.format.coords == weight,
+                    section.format.underline != Stroke::NONE,
+                )
+            })
+            .collect();
+        assert_eq!(
+            styles,
+            [
+                ("sr", false, false),
+                ("c.", false, true),
+                ("ß", true, true),
+                ("eta", true, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn suffix_text_contrasts_with_row_fills_and_avoids_the_accent_hue() {
+        for r in (0..=255).step_by(17) {
+            for g in (0..=255).step_by(17) {
+                for b in (0..=255).step_by(17) {
+                    let accent = Color32::from_rgb(r, g, b);
+                    let accent_hsv = egui::ecolor::Hsva::from(accent);
+                    for fill in [accent, Color32::BLACK, Color32::WHITE] {
+                        let surface = LabelBackground { fill, accent };
+                        for search_fill in [
+                            Color32::TRANSPARENT,
+                            Color32::WHITE.gamma_multiply(0.15),
+                            Color32::BLACK.gamma_multiply(0.15),
+                        ] {
+                            let (text, backing) = surface.suffix_colors(search_fill);
+                            assert!(
+                                contrast(text, fill.blend(backing)) >= 4.5,
+                                "accent {accent:?}, row {fill:?}, text {text:?}, backing {backing:?}"
+                            );
+                            assert_ne!(text, accent);
+                            assert_ne!(backing, accent);
+                            if accent_hsv.s >= 0.15 {
+                                let delta = (accent_hsv.h - egui::ecolor::Hsva::from(text).h).abs();
+                                assert!(delta.min(1.0 - delta) >= 0.18);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

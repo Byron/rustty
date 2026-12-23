@@ -10848,8 +10848,11 @@ fn configure_ui_fonts(context: &egui::Context) {
     #[cfg(target_os = "macos")]
     let path = PathBuf::from("/System/Library/Fonts/SFNS.ttf");
     #[cfg(target_os = "windows")]
-    let path = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into()))
-        .join("Fonts/segoeui.ttf");
+    let windows_fonts =
+        PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into()))
+            .join("Fonts");
+    #[cfg(target_os = "windows")]
+    let path = windows_fonts.join("segoeui.ttf");
     // Use the native UI face; egui's embedded fonts remain fallbacks.
     if let Ok(bytes) = std::fs::read(path) {
         let mut fonts = egui::FontDefinitions::default();
@@ -10862,6 +10865,18 @@ fn configure_ui_fonts(context: &egui::Context) {
             .get_mut(&egui::FontFamily::Proportional)
             .unwrap()
             .insert(0, "system-ui".into());
+        #[cfg(target_os = "windows")]
+        if let Ok(bytes) = std::fs::read(windows_fonts.join("segoeuib.ttf")) {
+            let name = outliner_ui::BOLD_UI_FONT;
+            fonts
+                .font_data
+                .insert(name.into(), Arc::new(egui::FontData::from_owned(bytes)));
+            let mut family = fonts.families[&egui::FontFamily::Proportional].clone();
+            family.insert(0, name.into());
+            fonts
+                .families
+                .insert(egui::FontFamily::Name(name.into()), family);
+        }
         context.set_fonts(fonts);
     }
 }
