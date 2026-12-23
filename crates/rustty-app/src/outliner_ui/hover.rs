@@ -135,6 +135,11 @@ pub fn show(
         let over_popup = pointer.is_some_and(|point| {
             ctx.read_response(id)
                 .is_some_and(|popup| popup.rect.contains(point))
+                || ctx.layer_id_at(point).is_some_and(|layer| {
+                    layer.order == egui::Order::Tooltip
+                        && ctx.data(|data| data.get_temp::<egui::LayerId>(layer.id))
+                            .is_some_and(|owner| owner.id == id)
+                })
         });
         if over_tab || over_popup {
             state.left = None;

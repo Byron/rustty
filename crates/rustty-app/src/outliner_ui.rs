@@ -491,27 +491,28 @@ pub fn tab_contents(
                 label = paint_working(ui.painter(), label, row.working, foreground);
                 label.min.x = label.min.x.min(label.max.x);
                 paint_label(ui, &row.label, label, label.left(), foreground, &[]);
-                let mut description = description(row);
-                if is_pinned {
-                    description.push_str(if branch {
+                let pin_note = if is_pinned {
+                    if branch {
                         " · Contains pinned panels"
                     } else {
                         " · Pinned"
-                    });
-                }
+                    }
+                } else {
+                    ""
+                };
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::WidgetType::SelectableLabel,
                         ui.is_enabled(),
                         row.focused,
-                        &description,
+                        format!("{}{pin_note}", description(row)),
                     )
                 });
                 if response.clicked() {
                     response.surrender_focus();
                     selected = Some(row.target);
                 }
-                response.on_hover_text(description);
+                row_tooltip(response, row, pin_note, None);
             }
         });
     if !ui.is_sizing_pass() {
@@ -804,7 +805,7 @@ pub fn contents(
                 if response.hovered() {
                     output.hovered = Some(row.target);
                 }
-                response.on_hover_text(row.tmuxx.as_ref().map_or_else(|| description(row), |source| format!("{}\n{source}", description(row))));
+                row_tooltip(response, row, "", row.tmuxx.as_deref());
             }
         });
     }
@@ -920,6 +921,9 @@ fn search_results(
             if response.hovered() || interaction.hovered.is_some() {
                 // A search breadcrumb represents its panel, including its non-clickable ancestors.
                 output.hovered = Some(row.target);
+            }
+            if response.hovered() || response.is_tooltip_open() {
+                row_tooltip(response, row, "", row.tmuxx.as_deref());
             }
         }
     });
@@ -1404,7 +1408,7 @@ fn breadcrumb_path(
             response.surrender_focus();
             output.selected = Some(row.target);
         }
-        response.on_hover_text(description(row));
+        row_tooltip(response, row, "", None);
         x += width;
     }
     output
@@ -1604,6 +1608,151 @@ fn agent_state_label(state: AgentState) -> &'static str {
 }
 
 fn description(row: &Row) -> String {
+    describe(row, true)
+}
+
+fn row_tooltip(response: egui::Response, row: &Row, suffix: &str, source: Option<&str>) {
+    let metadata = match row.target {
+        Target::Pane { .. } => row.metadata.as_deref(),
+        _ => None,
+    };
+    let mut tooltip = egui::Tooltip::for_enabled(&response);
+    // egui hides tooltips during a scroll gesture, even inside their own scroll area.
+    if metadata.is_some()
+        && response.is_tooltip_open()
+        && let Some(area) =
+            egui::AreaState::load(&response.ctx, egui::Tooltip::tooltip_id(response.id, 0))
+        && response.ctx.input(|input| {
+            input
+                .pointer
+                .hover_pos()
+                .is_some_and(|point| area.rect().contains(point))
+        })
+    {
+        tooltip.popup = tooltip.popup.open(true);
+    }
+    let shown = tooltip.show(|ui| {
+        let mut description = describe(row, metadata.is_none());
+        description.push_str(suffix);
+        if let Some(source) = source {
+            description.push('\n');
+            description.push_str(source);
+        }
+        ui.set_max_width(ui.spacing().tooltip_width);
+        ui.label(description);
+        if let Some(metadata) = metadata {
+            egui::ScrollArea::vertical()
+                .max_height(280.0)
+                .show(ui, |ui| {
+                    ui.label(metadata_text(metadata));
+                });
+        }
+    });
+    if metadata.is_some() && let Some(shown) = shown {
+        response.ctx.data_mut(|data| {
+            data.insert_temp(shown.response.layer_id.id, response.layer_id);
+        });
+    }
+}
+
+fn metadata_text(metadata: &rustty::vt::pane_metadata::PaneMetadata) -> String {
+    use rustty::vt::{pane_metadata::Context, program_status::Kind};
+
+    fn pair(text: &mut String, key: &str, value: &str) {
+        fn value_text(text: &mut String, value: &str) {
+            for ch in value.chars() {
+                if ch.is_control()
+                    || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                {
+                    text.extend(ch.escape_debug());
+                } else {
+                    text.push(ch);
+                }
+            }
+        }
+
+        text.push_str("\n  ");
+        value_text(text, key);
+        text.push_str(": ");
+        value_text(text, value);
+    }
+
+    fn context_fields(text: &mut String, context: &Context) {
+        pair(text, "id", &context.id);
+        for (key, value) in &context.fields {
+            pair(text, key, value);
+        }
+    }
+
+    let mut sections = Vec::new();
+    if !metadata.contexts().is_empty() {
+        let mut text = String::from("Contexts (OSC 3008)");
+        for (index, context) in metadata.contexts().iter().enumerate() {
+            if index != 0 {
+                text.push('\n');
+            }
+            context_fields(&mut text, context);
+        }
+        sections.push(text);
+    }
+    if let Some(context) = metadata.last_ended_context() {
+        let mut text = String::from("Last ended context (OSC 3008)");
+        context_fields(&mut text, context);
+        sections.push(text);
+    }
+    if !metadata.program_status().is_empty() {
+        let mut text = String::from("Program status (OSC 7501)");
+        for (index, report) in metadata.program_status().query().into_iter().enumerate() {
+            if index != 0 {
+                text.push('\n');
+            }
+            pair(
+                &mut text,
+                "id",
+                if report.id.is_empty() {
+                    "(root)"
+                } else {
+                    report.id
+                },
+            );
+            pair(&mut text, "state", report.state.as_str());
+            if let Some(kind) = report.kind {
+                pair(
+                    &mut text,
+                    "kind",
+                    match kind {
+                        Kind::Permission => "permission",
+                        Kind::Question => "question",
+                        Kind::Auth => "auth",
+                    },
+                );
+            }
+            if let Some(progress) = report.progress {
+                pair(&mut text, "progress", &format!("{progress}%"));
+            }
+            for (key, value) in [
+                ("app", report.app),
+                ("title", report.title),
+                ("msg", report.msg),
+            ] {
+                if !value.is_empty() {
+                    pair(&mut text, key, value);
+                }
+            }
+        }
+        sections.push(text);
+    }
+    if !metadata.user_vars().is_empty() {
+        let mut text = String::from("User variables (OSC 1337)");
+        for (key, value) in metadata.user_vars() {
+            pair(&mut text, key, value);
+        }
+        sections.push(text);
+    }
+    sections.join("\n\n")
+}
+
+fn describe(row: &Row, program_summary: bool) -> String {
     let kind = match row.target {
         Target::Window(_) => "Window",
         Target::Tab(_) => "Tab",
@@ -1615,8 +1764,10 @@ fn description(row: &Row) -> String {
         description.push_str(" · Explicit quad root");
     }
     if let Some((_, status)) = &row.program_status {
-        description.push('\n');
-        description.push_str(status);
+        if program_summary {
+            description.push('\n');
+            description.push_str(status);
+        }
     } else if let Some(state) = row.agent_state {
         description.push_str(" · Agent: ");
         description.push_str(agent_state_label(state));
@@ -1927,6 +2078,7 @@ mod tests {
                 working: 0,
                 agent_state: None,
                 program_status: None,
+                metadata: None,
                 explicit_quad_root: false,
             },
             Row {
@@ -1943,6 +2095,7 @@ mod tests {
                 working: 0,
                 agent_state: None,
                 program_status: None,
+                metadata: None,
                 explicit_quad_root: false,
             },
             Row {
@@ -1963,6 +2116,7 @@ mod tests {
                 working: 0,
                 agent_state: None,
                 program_status: None,
+                metadata: None,
                 explicit_quad_root: false,
             },
             Row {
@@ -1984,6 +2138,7 @@ mod tests {
                 working: 0,
                 agent_state: None,
                 program_status: None,
+                metadata: None,
                 explicit_quad_root: false,
             },
         ]
@@ -2374,6 +2529,68 @@ mod tests {
             pressed: true,
             repeat,
             modifiers: egui::Modifiers::CTRL,
+        }
+    }
+
+    #[test]
+    fn outliner_hover_shows_metadata_on_panel_rows_only() {
+        let context = egui::Context::default();
+        context.global_style_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
+        });
+        let mut terminal = rustty::vt::Terminal::new(20, 4, 0);
+        terminal.program_status_events = true;
+        terminal.feed(
+            concat!(
+                "\x1b]3008;start=job;user=remote\x1b\\",
+                "\x1b]7501;state=working:id=job:progress=40\x07",
+                "\x1b]1337;SetUserVar=user=bG9jYWwKbm93\x07"
+            )
+            .as_bytes(),
+        );
+        let mut rows = rows();
+        rows.remove(2);
+        rows[2].depth = 2;
+        for row in &mut rows {
+            row.metadata = Some(terminal.pane_metadata());
+        }
+        let mut search = SearchState::default();
+        let mut time = 1.0;
+        let mut paint = |position: Option<Pos2>| {
+            time += 1.0;
+            search_frame(
+                &context,
+                &rows,
+                &[],
+                &mut search,
+                egui::RawInput {
+                    time: Some(time),
+                    events: position
+                        .map(egui::Event::PointerMoved)
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                },
+            )
+            .0
+        };
+        let has_metadata = |paint: &egui::FullOutput| {
+            paint.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.text().contains("Contexts (OSC 3008)\n  id: job\n  user: remote")
+                    && text.galley.text().contains("Program status (OSC 7501)\n  id: job\n  state: working\n  progress: 40%")
+                    && text.galley.text().contains("User variables (OSC 1337)\n  user: local\\nnow")))
+        };
+        assert!(!has_metadata(&paint(None)));
+        for (index, expected) in [(1, false), (2, true), (0, false)] {
+            let pos = context
+                .read_response(egui::Id::new(("outliner-row", rows[index].target)))
+                .unwrap()
+                .rect
+                .center();
+            paint(Some(pos));
+            paint(None);
+            assert_eq!(has_metadata(&paint(None)), expected, "row {index}");
         }
     }
 

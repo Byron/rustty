@@ -162,14 +162,21 @@ Capture limits and invalid input can reject a request before these operations.
 | 72 | Kitty incoming drag-and-drop: macOS and Windows negotiate Copy with the hovered registered pane. Only accepted MIME representations are read, after acceptance; local sessions and native tmuxx retain data with the owner. Registration, source-view, offer and pane geometry guards reject stale drops. Registered targets never fall back to paste; ordinary unregistered file/text drops retain paste behavior. At most 16 representations and 8 MiB of data per drop; outgoing drags, Move and remote-file transfers are unsupported. |
 | 133 | `A`, `N`, `P`, `L` prompt/fresh-line handling; `B`, `I` input/EOL semantics; `C`, `D` output and command lifecycle. Prompt navigation, resize/redraw policy, activity, and completion notifications consume these. |
 | 777 | `notify;title;body` produces a native notification. Private `rustty-agent;1;BASE64(JSON)` reports pane-local agent metadata only when the host opts in. |
-| 1337 | `CurrentDir` uses the directory consumer; `Copy=:` uses OSC 52 decoding and clipboard policy. Other iTerm2 keys are unsupported. |
+| 1337 | `CurrentDir` reports the directory, `Copy=:` uses clipboard policy, and `SetUserVar` sets or unsets pane-local UTF-8 user variables. |
+| 3008 | UAPI hierarchical context metadata. Retains up to 32 active contexts and the latest explicit end report. |
 | 5522 | Kitty clipboard transfers, MIME selection, grants, paste events, bounded decoding, and replies; native clipboard access honors configured policy. |
 | 7501 | Opt-in program-status discovery and bounded hierarchical records. Local sessions and tmuxx owners retain/query metadata, acknowledge real focus/input and process/prompt lifecycle, and restore it through optional checkpoints. |
 
 OSC 133's `cl` and `click_events` hints are retained/exposed with semantic metadata
 but do not drive editor click forwarding in the desktop. Prompt `redraw` and `k`
-options do affect terminal behavior. OSC 3008 context signals are not dispatched
-by Rustty; Ghostty recognizes their metadata but also has no terminal callback.
+options do affect terminal behavior.
+
+OSC 3008 replaces a restarted context's fields and drops its descendants. An
+end report closes the addressed context and its descendants. `OSC 1337;SetUserVar=NAME=BASE64`
+sets a variable, and `OSC 1337;SetUserVar=NAME` unsets it. The pane can hold up to
+64 variables. Contexts and variables survive terminal resets and live pane
+checkpoints. Contexts, program status records, and user variables have separate
+storage and appear in a panel's Outliner tooltip.
 
 ### Program status
 

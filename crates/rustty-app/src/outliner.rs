@@ -2,6 +2,7 @@
 use crate::workspace::{Id, Rect, Tab, Tree, WindowState, Workspace};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
@@ -37,6 +38,7 @@ pub struct Row {
     pub working: usize,
     pub agent_state: Option<rustty::vt::agent::State>,
     pub program_status: Option<(rustty::vt::agent::State, String)>,
+    pub metadata: Option<Arc<rustty::vt::pane_metadata::PaneMetadata>>,
 }
 
 #[derive(Clone, Default)]
@@ -178,6 +180,7 @@ pub fn workspace_rows(
                 working: 0,
                 agent_state: None,
                 program_status: None,
+                metadata: None,
                 explicit_quad_root: false,
             });
         }
@@ -364,6 +367,7 @@ pub fn rows(
                 working: 0,
                 agent_state: None,
                 program_status: None,
+                metadata: None,
                 explicit_quad_root: false,
             });
         }
@@ -463,6 +467,7 @@ fn quad_row(
         working: 0,
         agent_state: None,
         program_status: None,
+        metadata: None,
         explicit_quad_root: tab.quad_roots.contains(&node.id),
         zoom: if tab.quadrant_zoom == Some(node.id) {
             Zoom::Quad
@@ -493,6 +498,7 @@ fn pane_row(
         working: 0,
         agent_state: None,
         program_status: None,
+        metadata: None,
         explicit_quad_root: false,
         zoom: if tab.zoom == Some(pane) && tab.zoom != tab.quadrant_zoom {
             zoom(tab)

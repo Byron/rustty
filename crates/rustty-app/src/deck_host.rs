@@ -808,7 +808,7 @@ pub(super) fn check_native_deck(app: &mut App, event_loop: &ActiveEventLoop) -> 
         State::Idle
     );
     let mut breadcrumb = outliner::breadcrumb(app.tab(one).unwrap(), &app.directory_labels);
-    app.annotate_outline_rows(&mut breadcrumb);
+    app.annotate_outline_rows(&mut breadcrumb, false);
     assert_eq!(breadcrumb.last().unwrap().agent_state, Some(State::Idle));
     assert!(app.outline_rows().iter().any(|row| {
         matches!(row.target, outliner::Target::Pane { pane, .. } if pane == hidden)

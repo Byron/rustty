@@ -4428,10 +4428,11 @@ mod tests {
     }
 
     #[test]
-    fn native_program_status_mirrors_owner_snapshots_without_replaying_replies() {
+    fn native_pane_metadata_mirrors_owner_snapshots_without_replaying_replies() {
         let (connection, _requests) = Connection::base(Arc::new(|| {}), true);
         let mut owner = tmuxx_terminal::Terminal::new(20, 4, 20);
         owner.feed(b"\x1b]7501;state=working:app=parent\x07");
+        owner.feed(b"\x1b]3008;start=shell;user=remote\x1b\\");
         let snapshot = |owner: &tmuxx_terminal::Terminal, sequence| ServerMessage::Snapshot {
             instance_id: "program-owner".into(),
             sequence,
@@ -4446,9 +4447,19 @@ mod tests {
         let second = Session::attach_tmuxx(&connection, 7, Arc::new(|| {})).unwrap();
         for view in [&first, &second] {
             assert_eq!(view.program_status().unwrap(), *owner.program_status());
+            assert_eq!(
+                view.terminal().unwrap().pane_metadata().contexts()[0].fields["user"],
+                "remote"
+            );
             assert_eq!(view.events().count(), 0);
         }
-        let output = b"\x1bPtmux;\x1b\x1b]7501;?\x07\x1b\\\x1bPtmux;\x1b\x1b]7501;state=done:id=job\x07\x1b\\";
+        let output = concat!(
+            "\x1bPtmux;\x1b\x1b]7501;?\x07\x1b\\",
+            "\x1bPtmux;\x1b\x1b]7501;state=done:id=job\x07\x1b\\",
+            "\x1bPtmux;\x1b\x1b]3008;start=job;type=command\x1b\x1b\\\x1b\\",
+            "\x1bPtmux;\x1b\x1b]1337;SetUserVar=user=bG9jYWw=\x07\x1b\\"
+        )
+        .as_bytes();
         let effects = owner.feed(output);
         assert_eq!(
             effects
@@ -4468,6 +4479,9 @@ mod tests {
         .unwrap();
         for view in [&first, &second] {
             assert_eq!(view.program_status().unwrap(), *owner.program_status());
+            let metadata = view.terminal().unwrap().pane_metadata();
+            assert_eq!(metadata.contexts()[1].id, "job");
+            assert_eq!(metadata.user_vars()["user"], "local");
             let events = view.events().collect::<Vec<_>>();
             assert!(matches!(
                 events.as_slice(),
@@ -4475,11 +4489,18 @@ mod tests {
             ));
         }
         assert!(owner.program_status_seen());
+        owner.feed(b"\x1b]3008;end=job;exit=success\x07\x1b]1337;SetUserVar=user\x07");
         apply(&connection.shared, snapshot(&owner, 3)).unwrap();
         apply(&connection.shared, snapshot(&owner, 3)).unwrap();
         for view in [&first, &second] {
             assert_eq!(view.program_status().unwrap(), *owner.program_status());
             assert_eq!(view.program_status().unwrap().len(), 1);
+            let metadata = view.terminal().unwrap().pane_metadata();
+            assert_eq!(
+                metadata.last_ended_context().unwrap().fields["exit"],
+                "success"
+            );
+            assert!(metadata.user_vars().is_empty());
             assert_eq!(view.events().count(), 0);
         }
         let third = Session::attach_tmuxx(&connection, 7, Arc::new(|| {})).unwrap();

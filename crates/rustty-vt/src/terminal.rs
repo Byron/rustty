@@ -1,5 +1,6 @@
 use crate::modes::Modes;
 use crate::packed::RowHeader;
+use crate::pane_metadata::PaneMetadata;
 use crate::query::{self, Query};
 use crate::screen::*;
 use crate::unicode::{self, properties};
@@ -175,7 +176,7 @@ pub struct Terminal {
     /// RIS clears multipart input while retaining this policy and command serials.
     pub notification_capabilities: Option<crate::notification::Capabilities>,
     pub(crate) notifications: crate::notification::State,
-    pub(crate) program_status: crate::program_status::Records,
+    pub(crate) pane_metadata: std::sync::Arc<PaneMetadata>,
     pub(crate) program_status_focused: bool,
     /// Report ANSI mode 20 changes to the PTY writer, including RIS. Retained
     /// through reset, but not snapshots; standalone VT clients opt in.
@@ -279,7 +280,7 @@ impl Terminal {
             program_status_events: false,
             notification_capabilities: None,
             notifications: Default::default(),
-            program_status: Default::default(),
+            pane_metadata: Default::default(),
             program_status_focused: false,
             linefeed_mode_events: false,
             visible: true,
@@ -923,6 +924,12 @@ impl Terminal {
         }
         let agent_status_events = self.agent_status_events;
         let program_status_events = self.program_status_events;
+        let mut pane_metadata = std::mem::take(&mut self.pane_metadata);
+        if !pane_metadata.program_status().is_empty() {
+            std::sync::Arc::make_mut(&mut pane_metadata)
+                .program_status
+                .clear();
+        }
         let notification_capabilities = self.notification_capabilities;
         let notifications = std::mem::take(&mut self.notifications);
         let program_status_focused = self.program_status_focused;
@@ -996,6 +1003,7 @@ impl Terminal {
         }
         self.agent_status_events = agent_status_events;
         self.program_status_events = program_status_events;
+        self.pane_metadata = pane_metadata;
         self.notification_capabilities = notification_capabilities;
         self.notifications = notifications;
         self.program_status_focused = program_status_focused;
@@ -1022,7 +1030,11 @@ impl Terminal {
     // tmux RIS resets the pen and visible grid, retaining the existing screens.
     fn reset_tmux(&mut self) {
         self.reset_extra_cursors();
-        self.program_status.clear();
+        if !self.program_status().is_empty() {
+            std::sync::Arc::make_mut(&mut self.pane_metadata)
+                .program_status
+                .clear();
+        }
         self.reset_pointer_shapes();
         self.metadata.saved_mouse = None;
         self.metadata.rectangular_attributes = false;
@@ -3847,6 +3859,7 @@ impl Terminal {
                 .notifications
                 .handle(data, self.notification_capabilities, effects),
             7501 => self.osc_program_status(data, bell, effects),
+            3008 => PaneMetadata::report_context(&mut self.pane_metadata, data),
             0 | 2 => {
                 // The stream validates the full title before the host handler
                 // keeps its first 1024 bytes, even across a UTF-8 boundary.
@@ -3944,7 +3957,9 @@ impl Terminal {
                     && split + 1 < data.len()
                 {
                     let value = &data[split + 1..];
-                    if data[..split].eq_ignore_ascii_case(b"CurrentDir") {
+                    if data[..split].eq_ignore_ascii_case(b"SetUserVar") {
+                        PaneMetadata::set_user_var(&mut self.pane_metadata, value);
+                    } else if data[..split].eq_ignore_ascii_case(b"CurrentDir") {
                         self.set_working_directory(value);
                         effects.push(Effect::WorkingDirectory(value.to_vec()));
                     } else if data[..split].eq_ignore_ascii_case(b"Copy")
@@ -4294,6 +4309,10 @@ impl Terminal {
                 {
                     let payload = payload.to_vec();
                     self.osc_program_status(&payload, bell, effects);
+                } else if let Some(payload) = payload.strip_prefix(b"3008;") {
+                    PaneMetadata::report_context(&mut self.pane_metadata, payload);
+                } else if let Some(payload) = payload.strip_prefix(b"1337;SetUserVar=") {
+                    PaneMetadata::set_user_var(&mut self.pane_metadata, payload);
                 } else if self.tmux_clipboard
                     && let Some(payload) = payload.strip_prefix(b"52;")
                 {

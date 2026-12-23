@@ -33,9 +33,11 @@ const ATTRIBUTE_EXTENT: u16 = 0x8003;
 const PROGRAM_STATUS: u16 = 0x8004;
 const TEXT_SPANS: u16 = 0x8007;
 const EXTRA_CURSORS: u16 = 0x8008;
+const PANE_DETAILS: u16 = 0x8009;
 const TEXT_SPAN_CHUNK_BYTES: usize = 1024 * 1024;
 // Covers 256 maximum-length reports even with JSON string escaping.
 const MAX_PROGRAM_STATUS_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PANE_DETAILS_BYTES: usize = 1024 * 1024;
 
 pub(crate) fn invalid(message: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -608,13 +610,21 @@ fn encode_inner(
     if terminal.metadata.rectangular_attributes {
         record(destination, ATTRIBUTE_EXTENT, &[1, 2])?;
     }
-    if !terminal.program_status.is_empty() {
+    if !terminal.program_status().is_empty() {
         let mut payload = vec![1];
-        serde_json::to_writer(&mut payload, &terminal.program_status).map_err(invalid)?;
+        serde_json::to_writer(&mut payload, terminal.program_status()).map_err(invalid)?;
         if payload.len() > MAX_PROGRAM_STATUS_BYTES {
             return Err(invalid("program status exceeds snapshot limit"));
         }
         record(destination, PROGRAM_STATUS, &payload)?;
+    }
+    if !terminal.pane_metadata.details.is_empty() {
+        let mut payload = vec![1];
+        serde_json::to_writer(&mut payload, &terminal.pane_metadata.details).map_err(invalid)?;
+        if payload.len() > MAX_PANE_DETAILS_BYTES {
+            return Err(invalid("pane details exceed snapshot limit"));
+        }
+        record(destination, PANE_DETAILS, &payload)?;
     }
     let screens = [Some(&terminal.primary), terminal.alternate.as_ref()];
     let mut plans = screens
@@ -966,6 +976,8 @@ impl<R: Read> Decoder<R> {
                     .min(kitty::INDEXED_CHUNK_BYTES + kitty::INDEXED_HEADER_BYTES)
             } else if tag == PROGRAM_STATUS {
                 self.options.max_record_bytes.min(MAX_PROGRAM_STATUS_BYTES)
+            } else if tag == PANE_DETAILS {
+                self.options.max_record_bytes.min(MAX_PANE_DETAILS_BYTES)
             } else if tag == TEXT_SPANS {
                 self.options.max_record_bytes.min(TEXT_SPAN_CHUNK_BYTES)
             } else if tag == EXTRA_CURSORS {
@@ -985,6 +997,7 @@ impl<R: Read> Decoder<R> {
                         | SAVED_MOUSE
                         | ATTRIBUTE_EXTENT
                         | PROGRAM_STATUS
+                        | PANE_DETAILS
                         | TEXT_SPANS
                         | EXTRA_CURSORS
                         | kitty::INDEXED
@@ -1222,7 +1235,20 @@ impl<R: Read> Decoder<R> {
             if payload.first() != Some(&1) {
                 return Err(invalid("invalid program status record version"));
             }
-            terminal.program_status = serde_json::from_slice(&payload[1..]).map_err(invalid)?;
+            Arc::make_mut(&mut terminal.pane_metadata).program_status =
+                serde_json::from_slice(&payload[1..]).map_err(invalid)?;
+        }
+        if self.peek_tag()? == PANE_DETAILS {
+            let payload = self.record(PANE_DETAILS)?;
+            if payload.first() != Some(&1) {
+                return Err(invalid("invalid pane details record version"));
+            }
+            let details: crate::pane_metadata::Details =
+                serde_json::from_slice(&payload[1..]).map_err(invalid)?;
+            if !details.validate() {
+                return Err(invalid("invalid pane details record"));
+            }
+            Arc::make_mut(&mut terminal.pane_metadata).details = details;
         }
         let mut seen = [false; 2];
         for _ in 0..screen_count {

@@ -416,23 +416,35 @@ impl crate::Terminal {
             reply.extend_from_slice(if bell { b"\x07" } else { b"\x1b\\" });
             effects.push(crate::Effect::Write(reply));
         } else if let Some(report) = Report::parse(data) {
-            let _ = self.program_status.apply(report.clone());
+            let _ = std::sync::Arc::make_mut(&mut self.pane_metadata)
+                .program_status
+                .apply(report.clone());
             effects.push(crate::Effect::ProgramStatus(report));
         }
     }
     /// Retained metadata is independent of screen selection and host actions.
     pub fn program_status(&self) -> &Records {
-        &self.program_status
+        self.pane_metadata.program_status()
     }
 
     /// Called after real child output has drained, or at a new primary prompt.
     pub fn program_status_exited(&mut self) -> bool {
-        self.program_status.on_process_exit_or_prompt()
+        self.program_status()
+            .iter()
+            .any(|r| matches!(r.state, State::Idle | State::Working | State::Blocked))
+            && std::sync::Arc::make_mut(&mut self.pane_metadata)
+                .program_status
+                .on_process_exit_or_prompt()
     }
 
     /// A real non-modifier key or committed text was accepted by the owner.
     pub fn program_status_seen(&mut self) -> bool {
-        self.program_status.on_seen_by_user()
+        self.program_status()
+            .iter()
+            .any(|r| matches!(r.state, State::Done | State::Error))
+            && std::sync::Arc::make_mut(&mut self.pane_metadata)
+                .program_status
+                .on_seen_by_user()
     }
 
     /// Actual effective focus is independent of application focus-report policy.

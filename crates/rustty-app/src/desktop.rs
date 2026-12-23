@@ -122,6 +122,7 @@ fn dispatch_binding(
 struct Pane {
     agent: rustty_app::deck::Report,
     program: rustty_app::deck::ProgramReport,
+    metadata: Arc<vt::pane_metadata::PaneMetadata>,
     deck_progress: rustty_app::deck::ProgressReport,
     deck_command: rustty_app::deck::CommandReport,
     session: Session,
@@ -2592,13 +2593,16 @@ impl App {
             .clone()
             .or_else(|| saved.and_then(|pane| pane.title.clone()))
             .unwrap_or_default();
-        let directory_report = session.terminal()?.working_directory.clone();
+        let (directory_report, metadata) = {
+            let terminal = session.terminal()?;
+            (terminal.working_directory.clone(), terminal.pane_metadata())
+        };
         let directory = session
             .directory_from_report(&directory_report)
             .unwrap_or(directory);
         let mut program = rustty_app::deck::ProgramReport::default();
         if program.update(
-            &session.program_status()?,
+            metadata.program_status(),
             self.deck.report_generation + 1,
             Instant::now(),
         ) {
@@ -2609,6 +2613,7 @@ impl App {
             Pane {
                 agent: rustty_app::deck::Report::default(),
                 program,
+                metadata,
                 deck_progress: rustty_app::deck::ProgressReport::default(),
                 deck_command: rustty_app::deck::CommandReport::default(),
                 session,
@@ -3583,24 +3588,25 @@ impl App {
                 })
                 .collect(),
         );
-        self.annotate_outline_rows(&mut rows);
+        self.annotate_outline_rows(&mut rows, true);
         rows
     }
-    fn annotate_outline_rows(&self, rows: &mut [outliner::Row]) {
+    fn annotate_outline_rows(&self, rows: &mut [outliner::Row], include_metadata: bool) {
         outliner::count_working(rows, |id| {
             self.panes.get(&id).is_some_and(Pane::reported_active)
         });
         for row in rows {
-            row.agent_state = match row.target {
-                outliner::Target::Pane { pane, .. } => self
-                    .panes
-                    .get(&pane)
-                    .and_then(|state| state.agent_state(pane)),
-                _ => None,
+            let outliner::Target::Pane { pane: id, .. } = row.target else {
+                continue;
             };
-            if let outliner::Target::Pane { pane, .. } = row.target
-                && let Some(pane) = self.panes.get(&pane)
-                && let Some(tooltip) = pane.program_tooltip()
+            let Some(pane) = self.panes.get(&id) else {
+                continue;
+            };
+            row.agent_state = pane.agent_state(id);
+            if include_metadata && !pane.metadata.is_empty() {
+                row.metadata = Some(pane.metadata.clone());
+            }
+            if let Some(tooltip) = pane.program_tooltip()
                 && let Some(state) = pane.program.state()
             {
                 row.program_status = Some((state, tooltip.to_owned()));
@@ -3978,13 +3984,18 @@ impl App {
         }
         // Snapshots and acknowledgments change owner records without replaying effects.
         let was_registered = pane.has_deck_report();
-        let program_changed = pane.session.terminal().ok().is_some_and(|terminal| {
-            pane.program.update(
-                terminal.program_status(),
-                self.deck.report_generation + 1,
-                Instant::now(),
-            )
-        });
+        let (metadata_changed, program_changed) =
+            pane.session.terminal().map_or((false, false), |terminal| {
+                let metadata = terminal.pane_metadata();
+                let changed = !Arc::ptr_eq(&pane.metadata, &metadata);
+                pane.metadata = metadata;
+                let program_changed = pane.program.update(
+                    pane.metadata.program_status(),
+                    self.deck.report_generation + 1,
+                    Instant::now(),
+                );
+                (changed, program_changed)
+            });
         if program_changed {
             self.deck.report_generation += 1;
             if pane.program.state().is_some() {
@@ -4254,6 +4265,7 @@ impl App {
             self.refresh_directory_labels();
         }
         if program_changed
+            || metadata_changed
             || directory_changed
             || title_changed
             || previously_working != self.panes.get(&id).is_some_and(Pane::reported_active)
@@ -4344,6 +4356,7 @@ impl App {
             // Empty reader/writer wakes use the same check as title-only output.
             // All effects and saved metadata have already been processed above.
             if indicators_changed
+                || metadata_changed && host.popup_open
                 || shader_triggered && tab == window.active_tab
                 || self.errors.len() != previous_errors
                 || title_in_ui
@@ -6697,7 +6710,7 @@ impl App {
             .tmuxx_window(host.id)
             .map(|entry| entry.window_tag(host.id, &self.config().tmuxx_connections));
         let mut breadcrumb = outliner::breadcrumb(active, &self.directory_labels);
-        self.annotate_outline_rows(&mut breadcrumb);
+        self.annotate_outline_rows(&mut breadcrumb, false);
         if host
             .selection_drag
             .as_ref()
@@ -7024,7 +7037,7 @@ impl App {
                                             if !host.modal_input() || host.popup_open {
                                                 let target = outliner_ui::hover::show(&response, |ui| {
                                                     let mut rows = outliner::tab_rows(tab, &self.directory_labels, 0, selected);
-                                                    self.annotate_outline_rows(&mut rows);
+                                                    self.annotate_outline_rows(&mut rows, true);
                                                     outliner_ui::tab_contents(ui, &rows, &self.workspace.pinned_panes, platform_accent)
                                                 });
                                                 tab_outline_selection = target.or(tab_outline_selection);

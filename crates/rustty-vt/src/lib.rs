@@ -22,6 +22,7 @@ mod page_capacity_serde;
 mod page_layout;
 mod page_list;
 mod page_resources;
+pub mod pane_metadata;
 pub mod paste;
 mod printing;
 pub mod program_status;

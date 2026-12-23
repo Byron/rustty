@@ -48,6 +48,68 @@ fn osc(number: &str, body: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn pane_metadata_keeps_protocols_separate_and_restores_contexts() {
+    let mut terminal = Terminal::new(12, 4, 0);
+    terminal.program_status_events = true;
+    terminal.feed(&osc(
+        "3008",
+        br"start=job;type=shell;cwd=/tmp\x3bdir;user=me;pid=+9;unknown=value",
+    ));
+    terminal.feed(&osc("3008", b"start=child;type=command"));
+    terminal.feed(&osc("7501", b"state=working:id=job:app=build:progress=40"));
+    terminal.feed(&osc("1337", b"SetUserVar=type=dGVzdA=="));
+    terminal.feed(&osc("1337", b"SetUserVar=state=aGVsbG8="));
+    terminal.feed(&osc("1337", b"SetUserVar=type=invalid!"));
+
+    let metadata = terminal.pane_metadata();
+    assert_eq!(metadata.contexts().len(), 2);
+    let shell = &metadata.contexts()[0];
+    assert_eq!(shell.id, "job");
+    assert_eq!(shell.fields["type"], "shell");
+    assert_eq!(shell.fields["cwd"], "/tmp;dir");
+    assert_eq!(shell.fields.len(), 3);
+    assert_eq!(metadata.user_vars()["type"], "test");
+    assert_eq!(
+        metadata.program_status().get(Some("job")).unwrap().progress,
+        Some(40)
+    );
+
+    terminal.feed(&osc("3008", b"start=job;type=remote;hostname=host"));
+    assert_eq!(terminal.pane_metadata().contexts().len(), 1);
+    assert!(
+        !terminal.pane_metadata().contexts()[0]
+            .fields
+            .contains_key("cwd")
+    );
+    terminal.feed(&osc("3008", b"start=child;type=command"));
+    terminal.feed(&osc("3008", b"end=missing;exit=crash"));
+    assert_eq!(terminal.pane_metadata().contexts().len(), 2);
+    terminal.feed(&osc(
+        "3008",
+        b"end=child;exit=failure;status=2;signal=SIGTERM",
+    ));
+    terminal.feed(&osc("1337", b"SetUserVar=type="));
+    terminal.feed(&osc("1337", b"SetUserVar=state"));
+    let metadata = terminal.pane_metadata();
+    assert_eq!(metadata.contexts().len(), 1);
+    assert_eq!(metadata.last_ended_context().unwrap().fields["status"], "2");
+    assert_eq!(metadata.user_vars()["type"], "");
+    assert!(!metadata.user_vars().contains_key("state"));
+    assert_eq!(metadata.program_status().len(), 1);
+
+    let snapshot = rustty_vt::snapshot::encode_to_vec(&terminal).unwrap();
+    let mut restored =
+        rustty_vt::snapshot::decode(snapshot.as_slice(), Default::default()).unwrap();
+    assert_eq!(restored.pane_metadata(), metadata);
+    restored.feed(b"\x1bc");
+    let reset = restored.pane_metadata();
+    assert_eq!(reset.contexts(), metadata.contexts());
+    assert_eq!(reset.user_vars(), metadata.user_vars());
+    assert!(reset.program_status().is_empty());
+    assert!(Terminal::new(12, 4, 0).pane_metadata().is_empty());
+}
+
+#[test]
 fn mouse_shape_survives_chunking_invalid_requests_reset_and_snapshots() {
     let mut terminal = Terminal::new(12, 4, 0);
     assert_eq!(terminal.mouse_shape(), "text");

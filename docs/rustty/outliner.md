@@ -70,6 +70,10 @@ The funnel button filters for panels with agents and combines with text search.
 The Pinned section keeps all pinned panels visible, regardless of this filter.
 Ancestors stay on each matching panel's row instead of adding separate tree levels.
 
+Hover over a panel row to see any context, program status, or user variables
+reported by that panel. The tooltip lists keys and values under OSC 3008,
+OSC 7501, and OSC 1337 headings.
+
 Hold **Command** (**Control** on Windows) while hovering an Outliner row or a pin's
 breadcrumb to preview it immediately. Pressing the modifier after the pointer is
 already over an entry works too. Release it to return to the last selected
