@@ -28,6 +28,16 @@ pub enum Kind {
     Auth,
 }
 
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Permission => "permission",
+            Self::Question => "question",
+            Self::Auth => "auth",
+        }
+    }
+}
+
 impl State {
     pub fn as_str(self) -> &'static str {
         match self {

@@ -4,6 +4,73 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn outliner_metadata_icons_match_in_order_and_keep_protocol_keys_separate() {
+    let home = TestHome::new();
+    home.own(
+        r#"
+outliner-metadata-icon = ci-status = failure => ❌
+outliner-metadata-icon = ci-status = success => ✅
+outliner-metadata-icon = 1337.ci-status = regex:^pending(-[0-9]+)?$ => ⏳
+outliner-metadata-icon = ci-status = pending-42 => ?
+outliner-metadata-icon = ci-note = " a=b " => ℹ
+outliner-metadata-icon = ci-note = regex:[ => ?
+outliner-metadata-icon = state = working => ?
+outliner-metadata-icon = 3008.hostname = buildhost => ☁
+outliner-metadata-icon = 3008.end.exit = failure => ⚠
+outliner-metadata-icon = 7501.state = working => ⚙
+outliner-metadata-icon = 7501.progress = 40 => ◐
+"#,
+    );
+    let loaded = home.loader.load();
+    assert_eq!(loaded.diagnostics.len(), 1);
+    assert!(
+        loaded.diagnostics[0]
+            .to_string()
+            .contains("invalid metadata icon regex")
+    );
+    let rules = &loaded.config.outliner_metadata_icons;
+    let mut terminal = rustty_vt::Terminal::new(12, 4, 0);
+    terminal.program_status_events = true;
+    for (status, icon) in [
+        ("ZmFpbHVyZQ==", "❌"),
+        ("c3VjY2Vzcw==", "✅"),
+        ("cGVuZGluZy00Mg==", "⏳"),
+    ] {
+        terminal.feed(format!("\x1b]1337;SetUserVar=ci-status={status}\x07").as_bytes());
+        assert_eq!(
+            rules
+                .matching(&terminal.pane_metadata())
+                .collect::<Vec<_>>(),
+            [icon]
+        );
+    }
+    terminal.feed(b"\x1b]1337;SetUserVar=ci-status\x07\x1b]1337;SetUserVar=ci-note=IGE9YiA=\x07");
+    terminal.feed(
+        b"\x1b]3008;start=parent;hostname=buildhost\x07\x1b]3008;start=child;type=command\x07",
+    );
+    terminal.feed(b"\x1b]3008;end=child;exit=failure\x07\x1b]3008;start=other;type=command\x07");
+    terminal.feed(b"\x1b]7501;state=working:progress=40\x07");
+    assert_eq!(
+        rules
+            .matching(&terminal.pane_metadata())
+            .collect::<Vec<_>>(),
+        ["ℹ", "☁", "⚠", "⚙", "◐"]
+    );
+
+    home.own("outliner-metadata-icon = 7501.state = working => ⚙\noutliner-metadata-icon =\n");
+    let loaded = home.loader.load();
+    assert!(loaded.diagnostics.is_empty());
+    assert!(
+        loaded
+            .config
+            .outliner_metadata_icons
+            .matching(&terminal.pane_metadata())
+            .next()
+            .is_none()
+    );
+}
+
+#[test]
 fn git_background_is_opt_in_and_can_be_reset() {
     let home = TestHome::new();
     assert!(!home.loader.load().config.background_git);

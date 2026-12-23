@@ -16,11 +16,14 @@ use std::time::Duration;
 mod font;
 #[path = "config/keybinding.rs"]
 mod keybinding;
+#[path = "config/outliner.rs"]
+mod outliner;
 pub use font::{CodepointMap, FontStyleRequest, FontVariation};
 pub use keybinding::{
     Action, BindingFlags, Direction, KeyBinding, KeyTrigger, Modifiers, StreamDeckAction,
     parse_escaped_bytes,
 };
+pub use outliner::OutlinerMetadataIcons;
 
 /// The maximum size of an individual config/theme file. Includes also have a
 /// finite count so a configuration cannot exhaust memory through a huge graph.
@@ -411,6 +414,8 @@ pub struct Config {
     /// Own one Stream Deck dashboard while a supported USB device is present.
     pub stream_deck: bool,
     pub stream_deck_serial: Option<String>,
+    /// Ordered rules for icons following Outliner panel labels.
+    pub outliner_metadata_icons: OutlinerMetadataIcons,
     /// Configuration file loaded when Rustty starts a native tmuxx server.
     pub tmuxx_config_file: Option<PathBuf>,
     /// Remote shell command used for native tmuxx connections over SSH.
@@ -539,6 +544,7 @@ impl Default for Config {
             zoom_animation_background_mix: 0.5,
             stream_deck: false,
             stream_deck_serial: None,
+            outliner_metadata_icons: OutlinerMetadataIcons::default(),
             tmuxx_config_file: None,
             tmuxx_ssh_command: "rustty tmux --native-stdio".into(),
             tmuxx_ssh_command_hosts: BTreeMap::new(),
@@ -793,6 +799,7 @@ impl Config {
             }),
             "stream-deck" => set!(stream_deck, parse_bool(value)?),
             "stream-deck-serial" => set!(stream_deck_serial, Some(value.to_owned())),
+            "outliner-metadata-icon" => self.outliner_metadata_icons.apply(value)?,
             "tmuxx-config-file" => set!(tmuxx_config_file, {
                 if value.contains('\0') {
                     return Err("tmuxx configuration path must contain no NUL");

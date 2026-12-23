@@ -74,6 +74,26 @@ Hover over a panel row to see any context, program status, or user variables
 reported by that panel. The tooltip lists keys and values under OSC 3008,
 OSC 7501, and OSC 1337 headings.
 
+Use `outliner-metadata-icon` to display icons after a panel's name. For an
+OSC 1337 user variable called `ci-status`, add these rules to your Rustty config.
+
+```ini
+outliner-metadata-icon = ci-status = failure => ❌
+outliner-metadata-icon = ci-status = success => ✅
+outliner-metadata-icon = ci-status = pending => ⏳
+```
+
+The first matching rule for each key wins. Icons follow the order in which keys
+first appear. Values match exactly by default. Prefix a pattern with `regex:`
+to use Rust regex syntax, for example `regex:^pending-[0-9]+$`. Use `exact:` for
+values that begin with `regex:`, and double quotes to preserve surrounding
+spaces. An empty `outliner-metadata-icon =` clears earlier rules.
+
+Bare keys and `1337.<key>` read user variables. `3008.<field>` reads the nearest
+active context that reports the field. `3008.end.<field>` reads the last ended
+context. `7501.<field>` reads the most urgent program status record, with
+`progress` expressed as a number from 0 to 100.
+
 Hold **Command** (**Control** on Windows) while hovering an Outliner row or a pin's
 breadcrumb to preview it immediately. Pressing the modifier after the pointer is
 already over an entry works too. Release it to return to the last selected

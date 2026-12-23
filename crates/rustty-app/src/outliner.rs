@@ -39,6 +39,7 @@ pub struct Row {
     pub agent_state: Option<rustty::vt::agent::State>,
     pub program_status: Option<(rustty::vt::agent::State, String)>,
     pub metadata: Option<Arc<rustty::vt::pane_metadata::PaneMetadata>>,
+    pub metadata_icons: String,
 }
 
 #[derive(Clone, Default)]
@@ -181,6 +182,7 @@ pub fn workspace_rows(
                 agent_state: None,
                 program_status: None,
                 metadata: None,
+                metadata_icons: String::new(),
                 explicit_quad_root: false,
             });
         }
@@ -368,6 +370,7 @@ pub fn rows(
                 agent_state: None,
                 program_status: None,
                 metadata: None,
+                metadata_icons: String::new(),
                 explicit_quad_root: false,
             });
         }
@@ -468,6 +471,7 @@ fn quad_row(
         agent_state: None,
         program_status: None,
         metadata: None,
+        metadata_icons: String::new(),
         explicit_quad_root: tab.quad_roots.contains(&node.id),
         zoom: if tab.quadrant_zoom == Some(node.id) {
             Zoom::Quad
@@ -499,6 +503,7 @@ fn pane_row(
         agent_state: None,
         program_status: None,
         metadata: None,
+        metadata_icons: String::new(),
         explicit_quad_root: false,
         zoom: if tab.zoom == Some(pane) && tab.zoom != tab.quadrant_zoom {
             zoom(tab)

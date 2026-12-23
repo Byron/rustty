@@ -3595,6 +3595,7 @@ impl App {
         outliner::count_working(rows, |id| {
             self.panes.get(&id).is_some_and(Pane::reported_active)
         });
+        let icon_rules = &self.config().outliner_metadata_icons;
         for row in rows {
             let outliner::Target::Pane { pane: id, .. } = row.target else {
                 continue;
@@ -3605,6 +3606,10 @@ impl App {
             row.agent_state = pane.agent_state(id);
             if include_metadata && !pane.metadata.is_empty() {
                 row.metadata = Some(pane.metadata.clone());
+                row.metadata_icons = icon_rules
+                    .matching(&pane.metadata)
+                    .collect::<Vec<_>>()
+                    .join(" ");
             }
             if let Some(tooltip) = pane.program_tooltip()
                 && let Some(state) = pane.program.state()

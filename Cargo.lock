@@ -3778,6 +3778,7 @@ dependencies = [
  "getrandom 0.3.4",
  "libc",
  "portable-pty",
+ "regex",
  "rmp-serde",
  "rustty-parser",
  "rustty-vt",

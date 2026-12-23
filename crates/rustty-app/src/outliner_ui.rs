@@ -495,7 +495,7 @@ pub fn tab_contents(
                 label.min.x = label.min.x.min(label.max.x);
                 paint_label(
                     ui,
-                    &row.label,
+                    (&row.label, &row.metadata_icons),
                     label,
                     label.left(),
                     foreground,
@@ -800,7 +800,7 @@ pub fn contents(
                 if !matches!(row.target, Target::Quad { .. }) || !expansion.is_open(row.target) {
                     paint_label(
                         ui,
-                        &row.label,
+                        (&row.label, &row.metadata_icons),
                         label_rect,
                         text_left,
                         foreground,
@@ -1329,10 +1329,19 @@ fn breadcrumb_path(
         .iter()
         .zip(&labels)
         .map(|(row, label)| {
-            ui.painter()
-                .layout_job(label_job(label, foreground, &[], suffix))
-                .size()
-                .x
+            let mut job = label_job(label, foreground, &[], suffix);
+            if !row.metadata_icons.is_empty() {
+                job.append(
+                    &row.metadata_icons,
+                    if label.is_empty() {
+                        0.0
+                    } else {
+                        CRUMB_ICON_GAP
+                    },
+                    egui::TextFormat::simple(FontId::proportional(13.0), foreground),
+                );
+            }
+            ui.painter().layout_job(job).size().x
                 + 2.0 * CRUMB_PADDING
                 + if row.tab_index.is_none() {
                     row_icon_width(row)
@@ -1426,7 +1435,7 @@ fn breadcrumb_path(
         };
         paint_label(
             ui,
-            &labels[index],
+            (&labels[index], &row.metadata_icons),
             rect,
             text_left,
             label_color.unwrap_or(foreground),
@@ -1636,7 +1645,7 @@ fn label_job(
 
 fn paint_label(
     ui: &egui::Ui,
-    label: &str,
+    (label, icons): (&str, &str),
     rect: Rect,
     left: f32,
     foreground: Color32,
@@ -1647,17 +1656,49 @@ fn paint_label(
     if width == 0.0 {
         return;
     }
-    let mut job = label_job(label, foreground, highlights, suffix);
-    job.wrap.max_width = width;
-    job.wrap.max_rows = 1;
-    let galley = ui.painter().layout_job(job);
-    ui.painter()
-        .with_clip_rect(rect.intersect(ui.clip_rect()))
-        .galley(
-            Pos2::new(left, rect.center().y - galley.size().y / 2.0),
-            galley,
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let gap = if label.is_empty() {
+        0.0
+    } else {
+        CRUMB_ICON_GAP
+    };
+    let font = FontId::proportional(13.0);
+    let label_start = label
+        .chars()
+        .next()
+        .filter(|_| !icons.is_empty())
+        .map_or(0.0, |ch| painter.fonts_mut(|fonts| fonts.glyph_width(&font, ch)));
+    let icon_width = width - gap - label_start;
+    let icons = (!icons.is_empty() && icon_width > 0.0).then(|| {
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            icons.to_owned(),
+            font,
             foreground,
         );
+        job.wrap.max_width = icon_width;
+        job.wrap.max_rows = 1;
+        painter.layout_job(job)
+    });
+    let mut job = label_job(label, foreground, highlights, suffix);
+    let label_width = icons
+        .as_ref()
+        .map_or(width, |icons| width - icons.size().x.min(icon_width) - gap);
+    job.wrap.max_width = label_width;
+    job.wrap.max_rows = 1;
+    let galley = painter.layout_job(job);
+    let icon_left = left + galley.size().x.min(label_width) + gap;
+    painter.galley(
+        Pos2::new(left, rect.center().y - galley.size().y / 2.0),
+        galley,
+        foreground,
+    );
+    if let Some(icons) = icons {
+        painter.galley(
+            Pos2::new(icon_left, rect.center().y - icons.size().y / 2.0),
+            icons,
+            foreground,
+        );
+    }
 }
 
 pub fn paint_quad_root(painter: &egui::Painter, rect: Rect, color: Color32) {
@@ -1805,7 +1846,7 @@ fn row_tooltip(response: egui::Response, row: &Row, suffix: &str, source: Option
 }
 
 fn metadata_text(metadata: &rustty::vt::pane_metadata::PaneMetadata) -> String {
-    use rustty::vt::{pane_metadata::Context, program_status::Kind};
+    use rustty::vt::pane_metadata::Context;
 
     fn pair(text: &mut String, key: &str, value: &str) {
         fn value_text(text: &mut String, value: &str) {
@@ -1866,15 +1907,7 @@ fn metadata_text(metadata: &rustty::vt::pane_metadata::PaneMetadata) -> String {
             );
             pair(&mut text, "state", report.state.as_str());
             if let Some(kind) = report.kind {
-                pair(
-                    &mut text,
-                    "kind",
-                    match kind {
-                        Kind::Permission => "permission",
-                        Kind::Question => "question",
-                        Kind::Auth => "auth",
-                    },
-                );
+                pair(&mut text, "kind", kind.as_str());
             }
             if let Some(progress) = report.progress {
                 pair(&mut text, "progress", &format!("{progress}%"));
@@ -1909,6 +1942,10 @@ fn describe(row: &Row, program_summary: bool) -> String {
         Target::Pane { .. } => "Panel",
     };
     let mut description = format!("{kind}: {}", row.label);
+    if !row.metadata_icons.is_empty() {
+        description.push(' ');
+        description.push_str(&row.metadata_icons);
+    }
     if row.explicit_quad_root {
         description.push_str(" · Explicit quad root");
     }
@@ -2228,6 +2265,7 @@ mod tests {
                 agent_state: None,
                 program_status: None,
                 metadata: None,
+                metadata_icons: String::new(),
                 explicit_quad_root: false,
             },
             Row {
@@ -2245,6 +2283,7 @@ mod tests {
                 agent_state: None,
                 program_status: None,
                 metadata: None,
+                metadata_icons: String::new(),
                 explicit_quad_root: false,
             },
             Row {
@@ -2266,6 +2305,7 @@ mod tests {
                 agent_state: None,
                 program_status: None,
                 metadata: None,
+                metadata_icons: String::new(),
                 explicit_quad_root: false,
             },
             Row {
@@ -2288,6 +2328,7 @@ mod tests {
                 agent_state: None,
                 program_status: None,
                 metadata: None,
+                metadata_icons: String::new(),
                 explicit_quad_root: false,
             },
         ]
@@ -2317,6 +2358,57 @@ mod tests {
         });
         output.textures_delta.clear();
         (output, target)
+    }
+
+    #[test]
+    fn metadata_icons_follow_even_a_truncated_panel_name() {
+        let context = egui::Context::default();
+        let mut rows = rows();
+        rows.remove(2);
+        let panel = &mut rows[2];
+        panel.depth = 2;
+        panel.label = "worktree.feature-with-a-long-name".repeat(5);
+        panel.metadata_icons = "✅ ⏳".into();
+        let (output, _) = frame(&context, &rows, Vec::new(), false);
+        let text = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some((text, shape.clip_rect))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (label, _) = text(&rows[2].label);
+        let (icons, clip) = text(&rows[2].metadata_icons);
+        assert!(label.galley.elided);
+        assert!(!icons.galley.elided);
+        assert!(icons.pos.x >= label.pos.x + label.galley.size().x);
+        assert!(icons.pos.x + icons.galley.size().x <= clip.right());
+        context.fonts_mut(|fonts| {
+            let mut font = fonts.fonts.font(&egui::FontFamily::Proportional);
+            for icon in ['❌', '✅', '⏳'] {
+                assert!(font.characters().contains_key(&icon), "missing {icon}");
+            }
+        });
+
+        rows[2].label = "i".into();
+        let (output, _) = pin_frame(&context, &rows, &[3], Vec::new());
+        let icons: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == rows[2].metadata_icons => {
+                    Some(&text.galley)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(icons.len(), 2, "pane row and pinned breadcrumb");
+        assert!(icons.iter().all(|galley| !galley.elided));
     }
 
     #[test]
