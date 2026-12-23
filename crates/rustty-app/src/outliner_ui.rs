@@ -8,6 +8,7 @@ use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use rustty::vt::agent::State as AgentState;
 
 pub mod hover;
+mod icons;
 use std::ops::Range;
 
 const ROW_HEIGHT: f32 = 30.0;
@@ -1329,19 +1330,16 @@ fn breadcrumb_path(
         .iter()
         .zip(&labels)
         .map(|(row, label)| {
-            let mut job = label_job(label, foreground, &[], suffix);
-            if !row.metadata_icons.is_empty() {
-                job.append(
-                    &row.metadata_icons,
-                    if label.is_empty() {
-                        0.0
-                    } else {
-                        CRUMB_ICON_GAP
-                    },
-                    egui::TextFormat::simple(FontId::proportional(13.0), foreground),
-                );
-            }
+            let icons = icons::Icons::layout(ui, &row.metadata_icons, max_width);
+            let icon_gap = if icons.width > 0.0 && !label.is_empty() {
+                CRUMB_ICON_GAP
+            } else {
+                0.0
+            };
+            let job = label_job(label, foreground, &[], suffix);
             ui.painter().layout_job(job).size().x
+                + icons.width
+                + icon_gap
                 + 2.0 * CRUMB_PADDING
                 + if row.tab_index.is_none() {
                     row_icon_width(row)
@@ -1662,21 +1660,13 @@ fn paint_label(
         .next()
         .filter(|_| !icons.is_empty())
         .map_or(0.0, |ch| painter.fonts_mut(|fonts| fonts.glyph_width(&font, ch)));
-    let icon_width = width - gap - label_start;
-    let icons = (!icons.is_empty() && icon_width > 0.0).then(|| {
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            icons.to_owned(),
-            font,
-            foreground,
-        );
-        job.wrap.max_width = icon_width;
-        job.wrap.max_rows = 1;
-        painter.layout_job(job)
-    });
+    let icons = icons::Icons::layout(ui, icons, width - gap - label_start);
     let mut job = label_job(label, foreground, highlights, suffix);
-    let label_width = icons
-        .as_ref()
-        .map_or(width, |icons| width - icons.size().x.min(icon_width) - gap);
+    let label_width = if icons.width > 0.0 {
+        width - icons.width - gap
+    } else {
+        width
+    };
     job.wrap.max_width = label_width;
     job.wrap.max_rows = 1;
     let galley = painter.layout_job(job);
@@ -1686,13 +1676,7 @@ fn paint_label(
         galley,
         foreground,
     );
-    if let Some(icons) = icons {
-        painter.galley(
-            Pos2::new(icon_left, rect.center().y - icons.size().y / 2.0),
-            icons,
-            foreground,
-        );
-    }
+    icons.paint(&painter, icon_left, rect.center().y, foreground);
 }
 
 pub fn paint_quad_root(painter: &egui::Painter, rect: Rect, color: Color32) {
@@ -2354,55 +2338,79 @@ mod tests {
         (output, target)
     }
 
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
-    fn metadata_icons_follow_even_a_truncated_panel_name() {
+    fn metadata_icons_keep_native_color_after_panel_names() {
         let context = egui::Context::default();
         let mut rows = rows();
         rows.remove(2);
         let panel = &mut rows[2];
         panel.depth = 2;
         panel.label = "worktree.feature-with-a-long-name".repeat(5);
-        panel.metadata_icons = "✅ ⏳".into();
-        let (output, _) = frame(&context, &rows, Vec::new(), false);
-        let text = |label: &str| {
+        panel.metadata_icons = "🔴 🟢".into();
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 240.0))),
+                ..Default::default()
+            },
+            |root| {
+                egui::CentralPanel::default().show(root, |ui| {
+                    contents(ui, &rows, &[], &mut SearchState::default(), [210, 110, 70]);
+                });
+            },
+        );
+        let label = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == rows[2].label => Some(text),
+                _ => None,
+            })
+            .expect("panel label");
+        let images = |output: &egui::FullOutput| {
             output
                 .shapes
                 .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.text() == label => {
-                        Some((text, shape.clip_rect))
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Mesh(mesh) => {
+                        Some((mesh.texture_id, mesh.calc_bounds(), shape.clip_rect))
                     }
                     _ => None,
                 })
-                .unwrap()
+                .collect::<Vec<_>>()
         };
-        let (label, _) = text(&rows[2].label);
-        let (icons, clip) = text(&rows[2].metadata_icons);
         assert!(label.galley.elided);
-        assert!(!icons.galley.elided);
-        assert!(icons.pos.x >= label.pos.x + label.galley.size().x);
-        assert!(icons.pos.x + icons.galley.size().x <= clip.right());
-        context.fonts_mut(|fonts| {
-            let mut font = fonts.fonts.font(&egui::FontFamily::Proportional);
-            for icon in ['❌', '✅', '⏳'] {
-                assert!(font.characters().contains_key(&icon), "missing {icon}");
-            }
-        });
+        let painted = images(&output);
+        assert_eq!(painted.len(), 2);
+        let mut right = label.pos.x + label.galley.size().x;
+        for (primary, (id, rect, clip)) in painted.into_iter().enumerate() {
+            assert!(rect.left() >= right && rect.right() <= clip.right());
+            right = rect.right();
+            let delta = &output.textures_delta.set[&id][0];
+            let egui::ImageData::Color(image) = &delta.image;
+            assert!(
+                image.pixels.iter().any(|pixel| {
+                    let channels = pixel.to_array();
+                    channels[3] > 128
+                        && (0..3).all(|idx| {
+                            idx == primary || channels[primary] > channels[idx].saturating_add(32)
+                        })
+                }),
+                "missing native {} color",
+                ["red", "green"][primary]
+            );
+        }
 
+        output.textures_delta.clear();
         rows[2].label = "i".into();
         let (output, _) = pin_frame(&context, &rows, &[3], Vec::new());
-        let icons: Vec<_> = output
-            .shapes
-            .iter()
-            .filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == rows[2].metadata_icons => {
-                    Some(&text.galley)
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(icons.len(), 2, "pane row and pinned breadcrumb");
-        assert!(icons.iter().all(|galley| !galley.elided));
+        let pinned = images(&output);
+        assert_eq!(pinned.len(), 4, "pane row and pinned breadcrumb");
+        assert!(
+            pinned
+                .iter()
+                .all(|(_, rect, clip)| rect.right() <= clip.right())
+        );
     }
 
     #[test]
