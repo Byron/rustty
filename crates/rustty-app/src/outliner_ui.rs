@@ -1525,35 +1525,32 @@ struct LabelBackground {
 }
 
 impl LabelBackground {
-    fn suffix_colors(self, search_fill: Color32) -> (Color32, Color32) {
-        const CYAN: [Color32; 2] = [
-            Color32::from_rgb(0, 70, 93),
-            Color32::from_rgb(148, 228, 250),
-        ];
-        const AMBER: [Color32; 2] = [
-            Color32::from_rgb(105, 56, 0),
-            Color32::from_rgb(255, 205, 120),
-        ];
-        let accent = egui::ecolor::Hsva::from(self.accent);
-        let distance = |color| {
-            let delta = (accent.h - egui::ecolor::Hsva::from(color).h).abs();
-            delta.min(1.0 - delta)
-        };
-        let [dark, light] = if accent.s < 0.15 || distance(CYAN[1]) >= distance(AMBER[1]) {
-            CYAN
-        } else {
-            AMBER
-        };
+    fn suffix_color(self, search_fill: Color32) -> Color32 {
+        const MIN_CONTRAST: f32 = 4.5;
         let background = self.fill.blend(search_fill);
-        let dark_contrast = contrast(dark, background);
-        let light_contrast = contrast(light, background);
-        let (text, backing, ratio) = if dark_contrast >= light_contrast {
-            (dark, light, dark_contrast)
+        if contrast(self.accent, background) >= MIN_CONTRAST {
+            return self.accent;
+        }
+        let endpoint = if contrast(Color32::BLACK, background) >= contrast(Color32::WHITE, background)
+        {
+            Color32::BLACK
         } else {
-            (light, dark, light_contrast)
+            Color32::WHITE
         };
-        // Mid-tone fills can make both colored text variants hard to read.
-        (text, if ratio >= 4.5 { search_fill } else { backing })
+        let (mut low, mut high) = (0.0, 1.0);
+        let mut text = endpoint;
+        // Eight steps are enough to resolve an 8-bit shade adjustment.
+        for _ in 0..8 {
+            let mix = (low + high) / 2.0;
+            let candidate = self.accent.lerp_to_gamma(endpoint, mix);
+            if contrast(candidate, background) >= MIN_CONTRAST {
+                high = mix;
+                text = candidate;
+            } else {
+                low = mix;
+            }
+        }
+        text
     }
 }
 
@@ -1625,10 +1622,7 @@ fn label_job(
             {
                 format.font_id = font.clone();
                 format.coords.push("wght", 700.0);
-                (format.color, format.background) = background.suffix_colors(format.background);
-                if format.background.a() == 255 {
-                    format.expand_bg = 0.0;
-                }
+                format.color = background.suffix_color(format.background);
             }
             if matched {
                 format.underline = Stroke::new(1.0, format.color);
@@ -3716,8 +3710,10 @@ mod tests {
         let weight = egui::epaint::text::VariationCoords::new([("wght", 700.0)]);
         let label = "WebKit, git-million.git.git-million-status-testing, gitoxide.fsmonitor-support, .config, rust, ends.";
         let context = egui::Context::default();
+        context.set_theme(egui::Theme::Dark);
         let mut rows = rows();
         rows[2].label = label.into();
+        rows[2].color = Some([64, 216, 112]);
         let (output, _) = frame(&context, &rows, Vec::new(), false);
         let text = output
             .shapes
@@ -3735,7 +3731,10 @@ mod tests {
             .iter()
             .filter_map(|section| {
                 let bold = section.format.coords == weight;
-                assert_eq!(section.format.color != foreground, bold);
+                assert_eq!(
+                    section.format.color,
+                    if bold { rgb([64, 216, 112]) } else { foreground }
+                );
                 bold.then(|| &label[section.byte_range.start.0..section.byte_range.end.0])
             })
             .collect();
@@ -3777,12 +3776,11 @@ mod tests {
     }
 
     #[test]
-    fn suffix_text_contrasts_with_row_fills_and_avoids_the_accent_hue() {
+    fn suffix_text_uses_the_accent_when_it_contrasts_with_the_row() {
         for r in (0..=255).step_by(17) {
             for g in (0..=255).step_by(17) {
                 for b in (0..=255).step_by(17) {
                     let accent = Color32::from_rgb(r, g, b);
-                    let accent_hsv = egui::ecolor::Hsva::from(accent);
                     for fill in [accent, Color32::BLACK, Color32::WHITE] {
                         let surface = LabelBackground { fill, accent };
                         for search_fill in [
@@ -3790,16 +3788,14 @@ mod tests {
                             Color32::WHITE.gamma_multiply(0.15),
                             Color32::BLACK.gamma_multiply(0.15),
                         ] {
-                            let (text, backing) = surface.suffix_colors(search_fill);
+                            let background = fill.blend(search_fill);
+                            let text = surface.suffix_color(search_fill);
                             assert!(
-                                contrast(text, fill.blend(backing)) >= 4.5,
-                                "accent {accent:?}, row {fill:?}, text {text:?}, backing {backing:?}"
+                                contrast(text, background) >= 4.5,
+                                "accent {accent:?}, background {background:?}, text {text:?}"
                             );
-                            assert_ne!(text, accent);
-                            assert_ne!(backing, accent);
-                            if accent_hsv.s >= 0.15 {
-                                let delta = (accent_hsv.h - egui::ecolor::Hsva::from(text).h).abs();
-                                assert!(delta.min(1.0 - delta) >= 0.18);
+                            if contrast(accent, background) >= 4.5 {
+                                assert_eq!(text, accent);
                             }
                         }
                     }
