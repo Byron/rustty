@@ -15,6 +15,7 @@ pub(super) struct OutlinerHost {
     pub frames: u64,
     pub hovered: Option<outliner::Target>,
     pub check_hover_focus: bool,
+    keep_open: bool,
     hover_target: Option<outliner::Target>,
     preview: Option<HoverPreview>,
     background: bool,
@@ -347,6 +348,7 @@ impl OutlinerHost {
             frames: 0,
             hovered: None,
             check_hover_focus: false,
+            keep_open: false,
             hover_target: None,
             preview: None,
             background,
@@ -382,11 +384,23 @@ impl OutlinerHost {
             context.disable_accesskit();
         }
         let mut selection = outliner_ui::Output::default();
+        let mut keep_open = self.keep_open;
         let mut output = context.run_ui(input, |root| {
             egui::CentralPanel::default().show(root, |ui| {
-                selection = outliner_ui::contents(ui, rows, pinned_panes, &mut self.search, accent);
+                selection = outliner_ui::contents(
+                    ui,
+                    rows,
+                    pinned_panes,
+                    &mut self.search,
+                    accent,
+                    &mut keep_open,
+                );
             });
         });
+        if keep_open != self.keep_open {
+            Platform::set_outliner_keep_open(&self.window, keep_open)?;
+            self.keep_open = keep_open;
+        }
         if !self.background {
             self.egui.handle_platform_output_with_event_loop(
                 &self.window,

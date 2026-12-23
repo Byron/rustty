@@ -31,7 +31,7 @@ use std::{
 use winit::{
     event_loop::EventLoopBuilder,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
-    window::{Theme, Window, WindowId},
+    window::{Theme, Window, WindowId, WindowLevel},
 };
 
 mod clipboard;
@@ -301,6 +301,15 @@ impl Platform {
             )
             .map_err(err)?;
         }
+        Ok(())
+    }
+
+    pub fn set_outliner_keep_open(window: &Window, keep_open: bool) -> Result<(), String> {
+        window.set_window_level(if keep_open {
+            WindowLevel::Normal
+        } else {
+            WindowLevel::AlwaysOnTop
+        });
         Ok(())
     }
 

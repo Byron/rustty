@@ -298,7 +298,13 @@ fn agent_filter_buttons(
     changed
 }
 
-fn header(ui: &mut egui::Ui, rows: &[Row], pinned: bool, search: &mut SearchState) -> bool {
+fn header(
+    ui: &mut egui::Ui,
+    rows: &[Row],
+    pinned: bool,
+    search: &mut SearchState,
+    keep_open: &mut bool,
+) -> bool {
     let states: Vec<_> = AGENT_STATES
         .into_iter()
         .filter(|&state| rows.iter().any(|row| row.agent_state == Some(state)))
@@ -335,9 +341,15 @@ fn header(ui: &mut egui::Ui, rows: &[Row], pinned: bool, search: &mut SearchStat
     } else {
         0.0
     };
-    let labels_fit = controls_width + pinned_width + text_width(&hint) + AGENT_FILTER_GAP
-        <= ui.available_width();
-    let paint_hint = |ui: &mut egui::Ui| {
+    let keep_open_label = "Keep open";
+    let window_controls_width = text_width(&hint)
+        + text_width(keep_open_label)
+        + 2.0 * ui.spacing().button_padding.x
+        + 2.0 * AGENT_FILTER_GAP;
+    let labels_fit = controls_width + pinned_width + window_controls_width <= ui.available_width();
+    let mut window_controls = |ui: &mut egui::Ui| {
+        ui.toggle_value(keep_open, egui::RichText::new(keep_open_label).small())
+            .on_hover_text("Keep the Outliner open as a regular window when switching apps");
         ui.label(egui::RichText::new(&hint).small().color(if active {
             ui.visuals().selection.stroke.color
         } else {
@@ -351,7 +363,7 @@ fn header(ui: &mut egui::Ui, rows: &[Row], pinned: bool, search: &mut SearchStat
             if pinned {
                 ui.label(egui::RichText::new("Pinned").small().weak());
             }
-            ui.with_layout(layout, paint_hint);
+            ui.with_layout(layout, &mut window_controls);
         });
     }
     ui.horizontal(|ui| {
@@ -362,7 +374,7 @@ fn header(ui: &mut egui::Ui, rows: &[Row], pinned: bool, search: &mut SearchStat
             ui.spacing_mut().item_spacing.x = AGENT_FILTER_GAP;
             changed |= agent_filter_buttons(ui, visible_states, search);
             if labels_fit {
-                paint_hint(ui);
+                window_controls(ui);
             }
         });
     });
@@ -546,12 +558,13 @@ pub fn contents(
     pinned_panes: &[Id],
     search: &mut SearchState,
     platform_accent: [u8; 3],
+    keep_open: &mut bool,
 ) -> Output {
     let bold_font = bold_label_font(ui);
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     let (accept, query_changed, navigation) = search.footer(ui);
     let paths = pinned_paths(rows, pinned_panes);
-    let filter_changed = header(ui, rows, !paths.is_empty(), search);
+    let filter_changed = header(ui, rows, !paths.is_empty(), search, keep_open);
     let mut results =
         (search.open || search.agents_only).then(|| crate::outliner::search(rows, &search.query));
     if search.agents_only
@@ -2500,7 +2513,15 @@ mod tests {
                 target = if crumbs {
                     breadcrumb(ui, rows, 140.0)
                 } else {
-                    contents(ui, rows, &[], &mut SearchState::default(), [210, 110, 70]).selected
+                    contents(
+                        ui,
+                        rows,
+                        &[],
+                        &mut SearchState::default(),
+                        [210, 110, 70],
+                        &mut false,
+                    )
+                    .selected
                 };
             });
         });
@@ -2525,7 +2546,14 @@ mod tests {
             },
             |root| {
                 egui::CentralPanel::default().show(root, |ui| {
-                    contents(ui, &rows, &[], &mut SearchState::default(), [210, 110, 70]);
+                    contents(
+                        ui,
+                        &rows,
+                        &[],
+                        &mut SearchState::default(),
+                        [210, 110, 70],
+                        &mut false,
+                    );
                 });
             },
         );
@@ -2853,7 +2881,14 @@ mod tests {
             },
             |root| {
                 egui::CentralPanel::default().show(root, |ui| {
-                    result = contents(ui, rows, pins, &mut SearchState::default(), [210, 110, 70]);
+                    result = contents(
+                        ui,
+                        rows,
+                        pins,
+                        &mut SearchState::default(),
+                        [210, 110, 70],
+                        &mut false,
+                    );
                 });
             },
         );
@@ -2877,7 +2912,7 @@ mod tests {
         let mut scroll_id = egui::Id::NULL;
         let mut output = context.run_ui(input, |root| {
             egui::CentralPanel::default().show(root, |ui| {
-                result = contents(ui, rows, pins, search, [210, 110, 70]);
+                result = contents(ui, rows, pins, search, [210, 110, 70], &mut false);
                 scroll_id = ui.make_persistent_id(egui::IdSalt::new(
                     if search.open || search.agents_only {
                         "outliner-search-results"
@@ -3247,6 +3282,61 @@ mod tests {
                     .read_response(egui::Id::new(("outliner-search-result", 5_u64)))
                     .is_none()
             );
+        }
+    }
+
+    #[test]
+    fn keep_open_is_available_with_all_agent_filters_in_a_narrow_outliner() {
+        let context = egui::Context::default();
+        context.enable_accesskit();
+        let panel = rows().pop().unwrap();
+        let rows = AGENT_STATES.map(|state| Row {
+            agent_state: Some(state),
+            ..panel.clone()
+        });
+        let mut search = SearchState {
+            agents_only: true,
+            ..Default::default()
+        };
+        let mut keep_open = false;
+        let mut frame = |events| {
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(220.0, 300.0))),
+                    events,
+                    ..Default::default()
+                },
+                |root| {
+                    egui::CentralPanel::default().show(root, |ui| {
+                        assert!(!header(ui, &rows, true, &mut search, &mut keep_open));
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            assert!(search.agents_only);
+            (output, keep_open)
+        };
+        let (output, enabled) = frame(Vec::new());
+        assert!(!enabled);
+        let (id, node) = output
+            .platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|(_, node)| node.label() == Some("Keep open"))
+            .unwrap();
+        assert!(node.bounds().unwrap().x1 <= 220.0);
+        for enabled in [true, false] {
+            let (_, keep_open) = frame(vec![egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::Click,
+                    target_tree: egui::accesskit::TreeId::ROOT,
+                    target_node: id,
+                    data: None,
+                },
+            )]);
+            assert_eq!(keep_open, enabled);
         }
     }
 
@@ -5177,7 +5267,14 @@ mod tests {
                     egui::CentralPanel::default().show(root, |ui| {
                         scroll_id = ui.make_persistent_id(egui::IdSalt::new("outliner-rows"));
                         viewport = ui.available_rect_before_wrap();
-                        contents(ui, rows, &[], &mut SearchState::default(), [210, 110, 70]);
+                        contents(
+                            ui,
+                            rows,
+                            &[],
+                            &mut SearchState::default(),
+                            [210, 110, 70],
+                            &mut false,
+                        );
                     });
                 },
             );

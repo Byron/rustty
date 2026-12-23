@@ -23,9 +23,9 @@ mod macos {
     use objc2::{AnyThread, ClassType, MainThreadMarker, rc::Retained, sel};
     use objc2_app_kit::{
         NSAppearanceCustomization, NSApplication, NSBitmapImageRep, NSColorSpace,
-        NSEventModifierFlags, NSFloatingWindowLevel, NSImage, NSPanel, NSView, NSWindow,
-        NSWindowButton, NSWindowCollectionBehavior, NSWindowStyleMask, NSWindowTabbingMode,
-        NSWindowTitleVisibility, NSWorkspace, NSWorkspaceDidWakeNotification,
+        NSEventModifierFlags, NSFloatingWindowLevel, NSImage, NSNormalWindowLevel, NSPanel, NSView,
+        NSWindow, NSWindowButton, NSWindowCollectionBehavior, NSWindowStyleMask,
+        NSWindowTabbingMode, NSWindowTitleVisibility, NSWorkspace, NSWorkspaceDidWakeNotification,
         NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
         NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceWillSleepNotification,
     };
@@ -350,6 +350,12 @@ mod macos {
             NSWindowCollectionBehavior::FullScreenAuxiliary
         );
         assert!(native.isExcludedFromWindowsMenu());
+        assert!(native.hidesOnDeactivate());
+        Platform::set_outliner_keep_open(&window, true).unwrap();
+        assert_eq!(native.level(), NSNormalWindowLevel);
+        assert!(!native.hidesOnDeactivate());
+        Platform::set_outliner_keep_open(&window, false).unwrap();
+        assert_eq!(native.level(), NSFloatingWindowLevel);
         assert!(native.hidesOnDeactivate());
         assert!(native.styleMask().contains(
             NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable

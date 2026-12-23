@@ -6,6 +6,10 @@ workspace. Its position and size are remembered while the application runs.
 It can also be bound with
 `keybind = ctrl+alt+o=toggle_outliner`; no shortcut is assigned by default.
 
+Turn on **Keep open** in the Outliner header to keep the window visible when
+Rustty loses focus. The Outliner then follows the normal window order, so other
+windows can cover it. Rustty remembers the toggle until it quits.
+
 When more than one window is included, each has a root row named
 `Window N · <active tab name>`. With just one included window, that level is omitted.
 The Quick Terminal appears after its first use in the current application session

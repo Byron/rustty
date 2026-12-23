@@ -31,7 +31,7 @@ use objc2_app_kit::{
     NSAccessibility, NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance,
     NSApplication, NSApplicationActivationOptions, NSColor, NSColorSpace, NSEvent,
     NSEventModifierFlags, NSEventType, NSFloatingWindowLevel, NSImage, NSMenu,
-    NSModalResponseCancel, NSModalResponseOK, NSOpenPanel, NSPasteboard,
+    NSModalResponseCancel, NSModalResponseOK, NSNormalWindowLevel, NSOpenPanel, NSPasteboard,
     NSPasteboardAccessBehavior, NSPasteboardItem, NSPasteboardTypeString, NSPopUpMenuWindowLevel,
     NSRunningApplication, NSScreen, NSUserInterfaceItemIdentification, NSView, NSWindow,
     NSWindowAnimationBehavior, NSWindowButton, NSWindowCollectionBehavior, NSWindowStyleMask,
@@ -516,11 +516,20 @@ impl Platform {
         native.setIdentifier(Some(&NSString::from_str("app.rustty.outliner")));
         native.setAccessibilitySubrole(Some(&NSString::from_str("AXFloatingWindow")));
         native.setTabbingMode(NSWindowTabbingMode::Disallowed);
-        native.setLevel(NSFloatingWindowLevel);
         native.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenAuxiliary);
         native.setExcludedFromWindowsMenu(true);
         native.setRestorable(false);
-        native.setHidesOnDeactivate(true);
+        Self::set_outliner_keep_open(window, false)
+    }
+
+    pub fn set_outliner_keep_open(window: &Window, keep_open: bool) -> Result<(), String> {
+        let native = native_window(window)?;
+        native.setHidesOnDeactivate(!keep_open);
+        native.setLevel(if keep_open {
+            NSNormalWindowLevel
+        } else {
+            NSFloatingWindowLevel
+        });
         Ok(())
     }
 
