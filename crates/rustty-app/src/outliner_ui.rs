@@ -921,8 +921,15 @@ fn search_results(
                 Sense::click(),
             );
             let active = selected_pane == Some(pane);
-            let color = ui.visuals().text_color();
-            let fill = if active {
+            let accent = TabAccent::new(row.color, platform_accent);
+            let color = if row.focused {
+                rgb(accent.foreground)
+            } else {
+                ui.visuals().text_color()
+            };
+            let fill = if row.focused {
+                Color32::TRANSPARENT
+            } else if active {
                 color.gamma_multiply(0.12)
             } else if response.hovered() || response.has_focus() {
                 ui.visuals().widgets.hovered.bg_fill
@@ -930,6 +937,11 @@ fn search_results(
                 Color32::TRANSPARENT
             };
             ui.painter().rect_filled(rect, 3, fill);
+            let breadcrumb = match result.path.first().map(|row| row.target) {
+                Some(Target::Window(_)) => &result.path[1..],
+                _ => &result.path,
+            };
+            let quad_highlight = paint_compact_focus(ui.painter(), rect, breadcrumb, accent);
             if active {
                 ui.painter().rect_stroke(
                     rect.shrink(0.5),
@@ -942,27 +954,25 @@ fn search_results(
                 ui.painter(),
                 rect,
                 row.working,
-                ui.visuals().weak_text_color(),
+                if row.focused {
+                    color
+                } else {
+                    ui.visuals().weak_text_color()
+                },
             );
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
                     .id_salt(("search-path", pane))
                     .max_rect(label_rect.shrink2(Vec2::new(3.0, 2.0))),
             );
-            let breadcrumb = match result.path.first().map(|row| row.target) {
-                Some(Target::Window(_)) => &result.path[1..],
-                _ => &result.path,
-            };
             let interaction = compact_path(
                 &mut child,
                 breadcrumb,
                 statuses,
                 Some(&result.highlights),
-                None,
-                LabelBackground {
-                    fill: ui.visuals().panel_fill.blend(fill),
-                    accent: rgb(TabAccent::new(row.color, platform_accent).background),
-                },
+                quad_highlight,
+                accent,
+                ui.visuals().panel_fill.blend(fill),
             );
             if active && changed {
                 response.scroll_to_me(None);
@@ -1052,22 +1062,15 @@ fn pins(
                 };
                 let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), ROW_HEIGHT));
                 let row = path.last().unwrap();
-                let quad_focused = path
-                    .iter()
-                    .any(|row| row.ancestor && matches!(row.target, Target::Quad { .. }));
                 let accent = TabAccent::new(row.color, platform_accent);
-                // Reserve the background behind the controls until breadcrumb layout locates the quad.
-                let quad_highlight = (quad_focused && !row.focused)
-                    .then(|| (rect, accent, ui.painter().add(egui::Shape::Noop)));
-                let foreground = if row.focused {
-                    ui.painter().rect_filled(rect, 4, rgb(accent.background));
-                    rgb(accent.foreground)
-                } else if quad_focused {
+                let quad_highlight = paint_compact_focus(ui.painter(), rect, path, accent);
+                let highlighted = row.focused || quad_highlight.is_some();
+                let foreground = if highlighted {
                     rgb(accent.foreground)
                 } else {
                     ui.visuals().text_color()
                 };
-                let weak_foreground = if row.focused || quad_focused {
+                let weak_foreground = if highlighted {
                     foreground
                 } else {
                     ui.visuals().weak_text_color()
@@ -1191,24 +1194,14 @@ fn pins(
                         .id_salt(("pinned-path", pane))
                         .max_rect(crumb_rect),
                 );
-                if row.focused {
-                    child.visuals_mut().override_text_color = Some(foreground);
-                    child.visuals_mut().weak_text_color = Some(foreground);
-                }
                 let interaction = compact_path(
                     &mut child,
                     path,
                     statuses,
                     None,
                     quad_highlight,
-                    LabelBackground {
-                        fill: if row.focused {
-                            rgb(accent.background)
-                        } else {
-                            ui.visuals().panel_fill
-                        },
-                        accent: rgb(accent.background),
-                    },
+                    accent,
+                    ui.visuals().panel_fill,
                 );
                 output.selected = interaction.selected.or(output.selected);
                 output.hovered = interaction.hovered.or(output.hovered);
@@ -1314,7 +1307,7 @@ fn breadcrumb_path(
     rows: &[Row],
     max_width: f32,
     highlights: Option<&[Range<usize>]>,
-    pin_highlight: Option<(Rect, TabAccent, egui::layers::ShapeIdx)>,
+    quad_highlight: Option<QuadHighlight>,
     label_color: Option<Color32>,
     label_background: Option<LabelBackground>,
 ) -> Output {
@@ -1323,11 +1316,6 @@ fn breadcrumb_path(
     }
     let bold_font = label_background.map(|_| bold_label_font(ui));
     let suffix = bold_font.as_ref().zip(label_background);
-    let pin_highlight = pin_highlight.and_then(|(rect, accent, shape)| {
-        rows.iter()
-            .position(|row| row.ancestor && matches!(row.target, Target::Quad { .. }))
-            .map(|index| (index, rect, accent, shape))
-    });
     let foreground = ui.visuals().text_color();
     let labels: Vec<_> = rows
         .iter()
@@ -1398,12 +1386,11 @@ fn breadcrumb_path(
     let mut x = bounds.left();
     let mut output = Output::default();
     for (index, row) in rows.iter().enumerate() {
-        let highlight = pin_highlight.filter(|(quad, ..)| index <= *quad);
-        let foreground = highlight.map_or(foreground, |(_, _, accent, _)| rgb(accent.foreground));
-        let weak_foreground = highlight
-            .map_or(ui.visuals().weak_text_color(), |(_, _, accent, _)| {
-                rgb(accent.foreground)
-            });
+        let highlight = quad_highlight.filter(|highlight| index <= highlight.index);
+        let foreground = highlight.map_or(foreground, |highlight| rgb(highlight.accent.foreground));
+        let weak_foreground = highlight.map_or(ui.visuals().weak_text_color(), |highlight| {
+            rgb(highlight.accent.foreground)
+        });
         if index > 0 {
             ui.painter()
                 .with_clip_rect(bounds.intersect(ui.clip_rect()))
@@ -1421,13 +1408,14 @@ fn breadcrumb_path(
             Pos2::new(x, bounds.top()),
             Vec2::new(width, bounds.height()),
         );
-        if let Some((quad, mut highlight_rect, accent, shape)) = pin_highlight
-            && index == quad
+        if let Some(highlight) = highlight
+            && index == highlight.index
         {
+            let mut highlight_rect = highlight.rect;
             highlight_rect.max.x = rect.right();
             ui.painter().set(
-                shape,
-                egui::Shape::rect_filled(highlight_rect, 4, rgb(accent.background)),
+                highlight.shape,
+                egui::Shape::rect_filled(highlight_rect, 4, rgb(highlight.accent.background)),
             );
         }
         let response = ui.interact(
@@ -1470,8 +1458,8 @@ fn breadcrumb_path(
                 &[]
             },
             suffix.map(|(font, mut background)| {
-                if let Some((_, _, accent, _)) = highlight {
-                    background.fill = rgb(accent.background);
+                if let Some(highlight) = highlight {
+                    background.fill = rgb(highlight.accent.background);
                 }
                 (font, background)
             }),
@@ -1518,13 +1506,45 @@ fn panel_status_groups(rows: &[Row]) -> HashMap<Target, Vec<&Row>> {
     groups
 }
 
+#[derive(Clone, Copy)]
+struct QuadHighlight {
+    index: usize,
+    rect: Rect,
+    accent: TabAccent,
+    shape: egui::layers::ShapeIdx,
+}
+
+fn paint_compact_focus(
+    painter: &egui::Painter,
+    rect: Rect,
+    path: &[Row],
+    accent: TabAccent,
+) -> Option<QuadHighlight> {
+    if path.last()?.focused {
+        painter.rect_filled(rect, 4, rgb(accent.background));
+        return None;
+    }
+    let index = path
+        .iter()
+        .position(|row| row.ancestor && matches!(row.target, Target::Quad { .. }))?;
+    // Insert the fill behind the controls before breadcrumb layout sets its right edge.
+    let shape = painter.add(egui::Shape::Noop);
+    Some(QuadHighlight {
+        index,
+        rect,
+        accent,
+        shape,
+    })
+}
+
 fn compact_path(
     ui: &mut egui::Ui,
     path: &[Row],
     statuses: &HashMap<Target, Vec<&Row>>,
     highlights: Option<&[Range<usize>]>,
-    pin_highlight: Option<(Rect, TabAccent, egui::layers::ShapeIdx)>,
-    background: LabelBackground,
+    quad_highlight: Option<QuadHighlight>,
+    accent: TabAccent,
+    fill: Color32,
 ) -> Output {
     let [parents @ .., row] = path else {
         return Output::default();
@@ -1532,6 +1552,12 @@ fn compact_path(
     let Target::Pane { tab, .. } = row.target else {
         return Output::default();
     };
+    let accent_fill = rgb(accent.background);
+    if row.focused {
+        let foreground = rgb(accent.foreground);
+        ui.visuals_mut().override_text_color = Some(foreground);
+        ui.visuals_mut().weak_text_color = Some(foreground);
+    }
     let parent = match parents.last().map(|row| row.target) {
         Some(quad @ Target::Quad { .. }) => quad,
         _ => Target::Tab(tab),
@@ -1585,9 +1611,12 @@ fn compact_path(
         path,
         max_width - reserved,
         highlights,
-        pin_highlight,
+        quad_highlight,
         None,
-        Some(background),
+        Some(LabelBackground {
+            fill: if row.focused { accent_fill } else { fill },
+            accent: accent_fill,
+        }),
     );
     if highlights.is_some() && output.hovered.is_some() {
         output.hovered = Some(row.target);
@@ -4079,7 +4108,7 @@ mod tests {
     }
 
     #[test]
-    fn search_typing_highlights_only_matching_panel_characters_in_neutral_colors() {
+    fn search_typing_highlights_only_matching_panel_characters() {
         let context = egui::Context::default();
         context.enable_accesskit();
         let mut rows = rows();
@@ -4135,6 +4164,72 @@ mod tests {
             }
         }
         assert_eq!(matched, ["T", "st"]);
+    }
+
+    #[test]
+    fn filtered_rows_highlight_the_focused_panel_or_quad() {
+        let context = egui::Context::default();
+        let visuals = egui::Visuals::dark();
+        let neutral = visuals.text_color();
+        context.set_visuals(visuals);
+        let mut rows = navigation_rows();
+        rows[3].agent_state = Some(AgentState::Working);
+        let mut search = SearchState {
+            agents_only: true,
+            ..Default::default()
+        };
+        let accent = TabAccent::new(rows[3].color, [210, 110, 70]);
+        for (panel_focused, quad_focused) in [(true, true), (false, true), (false, false)] {
+            rows[2].ancestor = quad_focused;
+            rows[3].focused = panel_focused;
+            rows[4].focused = quad_focused && !panel_focused;
+            let (output, _, _) =
+                search_frame(&context, &rows, &[], &mut search, Default::default());
+            assert!(
+                context
+                    .read_response(egui::Id::new(("outliner-search-result", 4_u64)))
+                    .is_none()
+            );
+            let row_rect = context
+                .read_response(egui::Id::new(("outliner-search-result", 3_u64)))
+                .unwrap()
+                .rect;
+            let highlight = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.fill == rgb(accent.background) && rect.rect.min == row_rect.min =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            });
+            let (text, panel_crumb) = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == "Tests" => {
+                        Some((text, shape.clip_rect))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let expected = if panel_focused {
+                Some(row_rect)
+            } else if quad_focused {
+                Some(Rect::from_min_max(
+                    row_rect.min,
+                    Pos2::new(panel_crumb.left() - 12.0, row_rect.bottom()),
+                ))
+            } else {
+                None
+            };
+            assert_eq!(highlight, expected);
+            let color = if panel_focused {
+                rgb(accent.foreground)
+            } else {
+                neutral
+            };
+            assert_eq!(text.galley.job.sections[0].format.color, color);
+        }
     }
 
     #[test]

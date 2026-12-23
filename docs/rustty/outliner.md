@@ -145,13 +145,13 @@ The tab bar uses compact zoom symbols: an empty square for quad zoom, a filled
 square for panel zoom, and a filled square inside an empty square for panel zoom
 within a quad. The same symbols appear in a single-tab window's header.
 
-The focused panel has a solid accent background in both the tree and the Pinned
-section. A pin also includes its panel's current quad, when present: focusing a
-different panel in that quad highlights the pin entry only through the quad icon,
-leaving the pinned panel's icon and name neutral. In the tree, the focused panel's
-window, tab, and quad have a subtle accent background and an accent line, making
-the path easy to follow. Focus changes scroll only when the deepest visible
-highlighted entry is outside the viewport, moving just enough to reveal it.
+The focused panel has a solid accent background in the tree, the Pinned section,
+and filtered results. When a different panel shares the focused quad, its pin
+or filtered row is highlighted through the quad icon, with its own icon and name
+in their usual colors. In the tree, the focused panel's window, tab, and quad
+have a subtle accent background and an accent line. Focus changes scroll only
+when the deepest visible highlighted entry is outside the viewport, moving just
+enough to reveal it.
 Collapsed branches stay collapsed; the entry may be a quad or tab instead of
 the panel. Ordinary scrolling remains under your control.
 
