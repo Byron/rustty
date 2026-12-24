@@ -605,6 +605,16 @@ pub fn contents(
                     search.agent_states.is_empty() || search.agent_states.contains(&state)
                 })
         });
+        results.sort_by_key(|result| {
+            let state = result.path.last().and_then(|row| row.agent_state);
+            match state {
+                Some(AgentState::NeedsInput | AgentState::Error) => 0,
+                Some(AgentState::Done) => 1,
+                Some(AgentState::Working) => 2,
+                Some(AgentState::Paused | AgentState::Unknown) | None => 3,
+                Some(AgentState::Idle) => 4,
+            }
+        });
     }
     let searching = search.open || search.agents_only;
     let panes: Vec<_> = results
@@ -3650,6 +3660,53 @@ mod tests {
         assert!(state_button(AgentState::Error).is_none());
         assert!(state_button(AgentState::Paused).is_some());
         assert_eq!(visible(), [true, true, true]);
+    }
+
+    #[test]
+    fn agent_filter_prioritizes_states_and_keeps_fuzzy_order_within_a_priority() {
+        let context = egui::Context::default();
+        let panel = rows().pop().unwrap();
+        let rows = [
+            (1, AgentState::Idle, "Panel"),
+            (2, AgentState::Working, "Panel"),
+            (3, AgentState::Error, "xPanel"),
+            (4, AgentState::Done, "Panel"),
+            (5, AgentState::NeedsInput, "Panel"),
+            (6, AgentState::Paused, "Panel"),
+            (7, AgentState::Unknown, "Panel"),
+        ]
+        .map(|(pane, state, label)| Row {
+            target: Target::Pane { tab: 1, pane },
+            label: label.into(),
+            agent_state: Some(state),
+            ..panel.clone()
+        });
+        let mut search = SearchState {
+            agents_only: true,
+            ..Default::default()
+        };
+        for (query, order) in [
+            ("", [3, 5, 4, 2, 6, 7, 1]),
+            ("panel", [5, 3, 4, 2, 6, 7, 1]),
+        ] {
+            search.open = !query.is_empty();
+            search.query = query.into();
+            search_frame(&context, &rows, &[], &mut search, Default::default());
+            let positions = context.viewport(|view| {
+                order.map(|pane: Id| {
+                    view.prev_pass
+                        .widgets
+                        .get(egui::Id::new(("outliner-search-result", pane)))
+                        .unwrap()
+                        .rect
+                        .top()
+                })
+            });
+            assert!(
+                positions.windows(2).all(|pair| pair[0] < pair[1]),
+                "query {query:?}, expected pane order {order:?}, got row positions {positions:?}"
+            );
+        }
     }
 
     #[test]
