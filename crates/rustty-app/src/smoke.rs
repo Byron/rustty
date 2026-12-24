@@ -6684,8 +6684,16 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
             false,
         );
     }
+    let now = Instant::now();
+    let previous_activity = [first, right].map(|id| {
+        let activity = &mut app.panes.get_mut(&id).unwrap().activity;
+        let previous = *activity;
+        activity.title_changed("[ ! ] Action Required");
+        activity.progress_reported(1, Some(42), now);
+        (id, previous)
+    });
     let rows = app.outline_rows();
-    for (tab, count) in [(first_tab, 1), (second_tab, 2)] {
+    for (tab, count) in [(first_tab, 2), (second_tab, 2)] {
         assert_eq!(
             rows.iter()
                 .find(|row| row.target == Target::Tab(tab))
@@ -6701,6 +6709,9 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
             .find(|candidate| candidate.id == tab)
             .unwrap();
         assert!(app.tab_label(tab).0.ends_with(&format!("▶ {count}")));
+    }
+    for (id, activity) in previous_activity {
+        app.panes.get_mut(&id).unwrap().activity = activity;
     }
     app.refresh_directory_labels();
     let index = app.index(window).unwrap();

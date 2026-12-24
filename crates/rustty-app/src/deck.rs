@@ -525,11 +525,14 @@ impl Report {
     pub fn is_registered(&self) -> bool {
         self.snapshot.is_some()
     }
-    pub fn reported_active(&self, activity: &Activity) -> bool {
-        self.snapshot.as_ref().map_or_else(
-            || activity.reported_active(),
-            |snapshot| snapshot.state == State::Working,
-        )
+    pub fn reported_active(&self, program: &ProgramReport, activity: &Activity) -> bool {
+        let program = program.state();
+        activity.has_running_progress()
+            || program == Some(State::Working)
+            || self.snapshot.as_ref().map_or_else(
+                || program.is_none() && activity.reported_active(),
+                |snapshot| snapshot.state == State::Working,
+            )
     }
     /// Return whether this thread entered a new state (or completed a new turn).
     pub fn apply(&mut self, event: Event, generation: u64, command_running: bool) -> bool {
@@ -1872,9 +1875,10 @@ mod tests {
     #[test]
     fn working_count_prefers_agent_reports_and_falls_back_after_they_end() {
         let mut report = Report::default();
+        let program = ProgramReport::default();
         let mut activity = Activity::default();
         activity.command_started();
-        assert!(!report.reported_active(&activity));
+        assert!(!report.reported_active(&program, &activity));
         for title in ["⠋ Working", "[ ! ] Action Required | Codex"] {
             activity.title_changed(title);
             for state in [
@@ -1887,10 +1891,13 @@ mod tests {
                 State::Unknown,
             ] {
                 report.apply(Event::Begin(snapshot(state, "A", Some("T1"))), 1, true);
-                assert_eq!(report.reported_active(&activity), state == State::Working);
+                assert_eq!(
+                    report.reported_active(&program, &activity),
+                    state == State::Working
+                );
                 report.apply(Event::End, 1, true);
                 assert_eq!(
-                    report.reported_active(&activity),
+                    report.reported_active(&program, &activity),
                     activity.reported_active()
                 );
             }
@@ -1898,13 +1905,51 @@ mod tests {
         activity.title_changed("Normal title");
         let now = Instant::now();
         activity.progress_reported(3, None, now);
-        assert!(report.reported_active(&activity));
+        assert!(report.reported_active(&program, &activity));
         activity.expire(now + crate::presentation::PROGRESS_TIMEOUT);
-        assert!(!report.reported_active(&activity));
+        assert!(!report.reported_active(&program, &activity));
         report.apply(Event::Begin(snapshot(State::Working, "A", None)), 2, true);
-        assert!(report.reported_active(&activity));
+        assert!(report.reported_active(&program, &activity));
         report.command_ended();
-        assert!(!report.reported_active(&activity));
+        assert!(!report.reported_active(&program, &activity));
+    }
+    #[test]
+    fn working_count_includes_progress_beside_waiting_signals() {
+        use rustty::vt::program_status;
+
+        let now = Instant::now();
+        let mut agent = Report::default();
+        let mut program = ProgramReport::default();
+        let mut activity = Activity::default();
+        activity.title_changed("[ ! ] Action Required");
+        activity.progress_reported(1, Some(42), now);
+        assert!(agent.reported_active(&program, &activity));
+        agent.apply(
+            Event::Begin(snapshot(State::NeedsInput, "A", None)),
+            1,
+            false,
+        );
+        for (state, running) in [(1, true), (3, true), (4, false), (2, false), (0, false)] {
+            activity.progress_reported(state, None, now);
+            assert_eq!(agent.reported_active(&program, &activity), running);
+        }
+        activity.progress_reported(3, None, now);
+        activity.expire(now + crate::presentation::PROGRESS_TIMEOUT);
+        assert!(!agent.reported_active(&program, &activity));
+
+        let mut records = program_status::Records::default();
+        records
+            .apply(program_status::Report {
+                state: program_status::State::Working,
+                progress: Some(42),
+                ..Default::default()
+            })
+            .unwrap();
+        program.update(&records, 1, now);
+        assert!(agent.reported_active(&program, &activity));
+        records.clear();
+        program.update(&records, 1, now);
+        assert!(!agent.reported_active(&program, &activity));
     }
     #[test]
     fn tile_labels_use_local_task_names_without_changing_report_identity() {

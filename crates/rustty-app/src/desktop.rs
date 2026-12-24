@@ -174,12 +174,7 @@ impl Pane {
     }
 
     fn reported_active(&self) -> bool {
-        if !self.agent.is_registered()
-            && let Some(state) = self.program.state()
-        {
-            return state == vt::agent::State::Working;
-        }
-        !self.exited && self.agent.reported_active(&self.activity)
+        !self.exited && self.agent.reported_active(&self.program, &self.activity)
     }
 
     fn is_active(&self) -> bool {

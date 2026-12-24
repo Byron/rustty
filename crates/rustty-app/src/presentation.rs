@@ -151,6 +151,11 @@ impl Activity {
             && (self.title == TitleActivity::Working || self.reported_progress)
     }
 
+    /// The progress producer can finish before its bar is removed.
+    pub fn has_running_progress(&self) -> bool {
+        self.reported_progress
+    }
+
     pub fn title_changed(&mut self, title: &str) {
         self.title = TitleActivity::parse(title);
     }
