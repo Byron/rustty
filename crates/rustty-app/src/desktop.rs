@@ -1342,34 +1342,51 @@ impl DirectoryBadge {
         } else {
             ui.visuals().strong_text_color()
         };
+        let fill = if self.label.focused {
+            accent
+        } else {
+            ui.visuals().widgets.inactive.bg_fill
+        };
+        let background = self
+            .label
+            .focused
+            .then_some(outliner_ui::LabelBackground { fill, accent });
         let scale = if self.shared { 1.0 } else { 0.7 };
         let icon_width = 20.0 * (u8::from(self.pinned) + u8::from(self.quad_root.is_some())) as f32;
         let large_padding = Vec2::new(16.0, 10.0) * scale;
         let layout = |large| {
-            let mut job = egui::text::LayoutJob::simple(
-                format!(
-                    "{}{}",
-                    self.label.name,
-                    if self.attention { " ●" } else { "" }
-                ),
-                egui::FontId::proportional(if large { 22.0 * scale } else { 12.0 }),
+            let size = if large { 22.0 * scale } else { 12.0 };
+            let bold_font = outliner_ui::bold_label_font(ui, size);
+            let mut job = outliner_ui::label_job(
+                &self.label.name,
+                egui::FontId::proportional(size),
                 color,
-                if self.centered {
-                    (self.bounds.width() * 0.75 - 24.0 * scale - icon_width).max(1.0)
-                } else if large {
-                    f32::INFINITY
-                } else {
-                    (self.bounds.width() - 32.0 - icon_width).max(1.0)
-                },
+                &[],
+                Some((&bold_font, background)),
             );
+            job.break_on_newline = true;
+            job.wrap.max_width = if self.centered {
+                (self.bounds.width() * 0.75 - 24.0 * scale - icon_width).max(1.0)
+            } else if large {
+                f32::INFINITY
+            } else {
+                (self.bounds.width() - 32.0 - icon_width).max(1.0)
+            };
             job.wrap.max_rows = 1;
             job.wrap.break_anywhere = true;
-            job.sections[0]
-                .format
-                .coords
-                .push("wght", if large { 600.0 } else { 500.0 });
+            if job.sections.len() == 1 {
+                job.sections[0]
+                    .format
+                    .coords
+                    .push("wght", if large { 600.0 } else { 500.0 });
+            }
+            if self.attention {
+                job.append(" ●", 0.0, job.sections[0].format.clone());
+            }
             if self.label.shows_activity(self.active) {
-                job.sections[0].format.underline = egui::Stroke::new(1.0, color);
+                for section in &mut job.sections {
+                    section.format.underline = egui::Stroke::new(1.0, color);
+                }
             }
             ui.painter().layout_job(job)
         };
@@ -1396,15 +1413,7 @@ impl DirectoryBadge {
         };
         let painter = ui.painter().with_clip_rect(self.bounds);
         let rounding = if large { 10.0 * scale } else { 6.0 };
-        painter.rect_filled(
-            bounds,
-            rounding,
-            if self.label.focused {
-                accent
-            } else {
-                ui.visuals().widgets.inactive.bg_fill
-            },
-        );
+        painter.rect_filled(bounds, rounding, fill);
         painter.rect_stroke(
             bounds,
             rounding,
@@ -14105,6 +14114,15 @@ mod tests {
             let format = &text.galley.job.sections[0].format;
             assert_eq!(format.font_id.size, font_size, "{name} in {size:?}");
             assert_eq!(format.underline.width, 1.0);
+            if !name.contains('.') {
+                assert_eq!(
+                    format.coords,
+                    egui::epaint::text::VariationCoords::new([(
+                        "wght",
+                        if font_size > 12.0 { 600.0 } else { 500.0 },
+                    )]),
+                );
+            }
             if font_size > 12.0 {
                 assert!(!text.galley.elided);
             }
@@ -14177,7 +14195,7 @@ mod tests {
                     },
                     |ui| {
                         let label = DirectoryLabel::new(
-                            Some("rustty".into()),
+                            Some("rustty.ßuffix".into()),
                             selected,
                             window_focused,
                             true,
@@ -14189,7 +14207,7 @@ mod tests {
                             label,
                             bounds,
                             active: false,
-                            attention: false,
+                            attention: true,
                             pinned: false,
                             quad_root,
                             flash: 0.0,
@@ -14212,18 +14230,40 @@ mod tests {
                     (text.pos + text.galley.size() / 2.0 - bounds.center() - icon_offset).length()
                         < 1.0
                 );
+                let [prefix, suffix, attention] = text.galley.job.sections.as_slice() else {
+                    panic!("expected separate prefix, suffix, and attention text");
+                };
                 assert_eq!(
-                    text.galley.job.sections[0].format.font_id.size,
-                    if shared { 22.0 } else { 22.0 * 0.7 }
+                    [prefix, suffix, attention].map(|section| {
+                        &text.galley.text()[section.byte_range.start.0..section.byte_range.end.0]
+                    }),
+                    ["rustty.", "ßuffix", " ●"],
                 );
                 assert_eq!(
-                    text.galley.job.sections[0].format.color,
+                    prefix.format.font_id.size,
+                    if shared { 22.0 } else { 22.0 * 0.7 }
+                );
+                assert_eq!(prefix.format.coords, Default::default());
+                assert_eq!(suffix.format.font_id.size, prefix.format.font_id.size);
+                assert_eq!(
+                    suffix.format.coords,
+                    egui::epaint::text::VariationCoords::new([("wght", 700.0)]),
+                );
+                assert_eq!(
+                    prefix.format.color,
                     if selected && window_focused || theme == egui::ThemePreference::Light {
                         Color32::BLACK
                     } else {
                         Color32::WHITE
                     }
                 );
+                assert_eq!(attention.format.color, prefix.format.color);
+                if selected && window_focused {
+                    let [r, g, b, _] = suffix.format.color.to_array();
+                    assert!(r > g && g > b, "expected a shade of the gold accent");
+                } else {
+                    assert_eq!(suffix.format.color, prefix.format.color);
+                }
                 let badge = output
                     .shapes
                     .iter()

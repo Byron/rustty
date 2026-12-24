@@ -417,7 +417,7 @@ pub fn tab_contents(
     pinned_panes: &[Id],
     platform_accent: [u8; 3],
 ) -> Option<Target> {
-    let bold_font = bold_label_font(ui);
+    let bold_font = bold_label_font(ui, 13.0);
     let rows = crate::outliner::pinned_first(rows, pinned_panes);
     let pinned: std::collections::HashSet<_> = pinned_paths(&rows, pinned_panes)
         .into_iter()
@@ -586,7 +586,7 @@ pub fn contents(
     platform_accent: [u8; 3],
     keep_open: &mut bool,
 ) -> Output {
-    let bold_font = bold_label_font(ui);
+    let bold_font = bold_label_font(ui, 13.0);
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     let (accept, query_changed, navigation) = search.footer(ui);
     let paths = pinned_paths(rows, pinned_panes);
@@ -1340,7 +1340,7 @@ fn breadcrumb_path(
     if rows.is_empty() || max_width <= 0.0 {
         return Output::default();
     }
-    let bold_font = label_background.map(|_| bold_label_font(ui));
+    let bold_font = label_background.map(|_| bold_label_font(ui, 13.0));
     let suffix = bold_font.as_ref().zip(label_background);
     let foreground = ui.visuals().text_color();
     let labels: Vec<_> = rows
@@ -1377,7 +1377,13 @@ fn breadcrumb_path(
             } else {
                 0.0
             };
-            let job = label_job(label, foreground, &[], suffix);
+            let job = label_job(
+                label,
+                FontId::proportional(13.0),
+                foreground,
+                &[],
+                suffix.map(|(font, background)| (font, Some(background))),
+            );
             ui.painter().layout_job(job).size().x
                 + icons.width
                 + icon_gap
@@ -1743,21 +1749,21 @@ fn paint_row_icons(painter: &egui::Painter, rect: Rect, row: &Row, foreground: C
     }
 }
 
-fn bold_label_font(_ui: &egui::Ui) -> FontId {
+pub fn bold_label_font(_ui: &egui::Ui, size: f32) -> FontId {
     #[cfg(target_os = "windows")]
     {
         let family = egui::FontFamily::Name(BOLD_UI_FONT.into());
         if _ui.fonts(|fonts| fonts.definitions().families.contains_key(&family)) {
-            return FontId::new(13.0, family);
+            return FontId::new(size, family);
         }
     }
-    FontId::proportional(13.0)
+    FontId::proportional(size)
 }
 
 #[derive(Clone, Copy)]
-struct LabelBackground {
-    fill: Color32,
-    accent: Color32,
+pub struct LabelBackground {
+    pub fill: Color32,
+    pub accent: Color32,
 }
 
 impl LabelBackground {
@@ -1800,11 +1806,12 @@ fn contrast(foreground: Color32, background: Color32) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-fn label_job(
+pub fn label_job(
     label: &str,
+    font: FontId,
     foreground: Color32,
     highlights: &[Range<usize>],
-    suffix: Option<(&FontId, LabelBackground)>,
+    suffix: Option<(&FontId, Option<LabelBackground>)>,
 ) -> egui::text::LayoutJob {
     let mut suffixes = Vec::new();
     if suffix.is_some() {
@@ -1821,11 +1828,7 @@ fn label_job(
         }
     }
 
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        label.to_owned(),
-        FontId::proportional(13.0),
-        foreground,
-    );
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, foreground);
     if suffixes.is_empty() && highlights.is_empty() {
         return job;
     }
@@ -1858,7 +1861,9 @@ fn label_job(
             {
                 format.font_id = font.clone();
                 format.coords.push("wght", 700.0);
-                format.color = background.suffix_color(format.background);
+                if let Some(background) = background {
+                    format.color = background.suffix_color(format.background);
+                }
             }
             if matched {
                 format.underline = Stroke::new(1.0, format.color);
@@ -1899,7 +1904,13 @@ fn paint_label(
         .filter(|_| !icons.is_empty())
         .map_or(0.0, |ch| painter.fonts_mut(|fonts| fonts.glyph_width(&font, ch)));
     let icons = icons::Icons::layout(ui, icons, width - gap - label_start);
-    let mut job = label_job(label, foreground, highlights, suffix);
+    let mut job = label_job(
+        label,
+        font,
+        foreground,
+        highlights,
+        suffix.map(|(font, background)| (font, Some(background))),
+    );
     let label_width = if icons.width > 0.0 {
         width - icons.width - gap
     } else {
@@ -4111,14 +4122,15 @@ mod tests {
         let label = "src.ßeta";
         let job = label_job(
             label,
+            font.clone(),
             Color32::WHITE,
             std::slice::from_ref(&(2..6)),
             Some((
                 &font,
-                LabelBackground {
+                Some(LabelBackground {
                     fill: Color32::BLACK,
                     accent: Color32::GREEN,
-                },
+                }),
             )),
         );
         let styles: Vec<_> = job
