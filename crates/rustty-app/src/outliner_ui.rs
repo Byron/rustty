@@ -242,11 +242,11 @@ fn paint_filter_button(
 
 fn agent_filter_buttons(
     ui: &mut egui::Ui,
-    states: &[AgentState],
+    states: &[(AgentState, usize)],
     search: &mut SearchState,
 ) -> bool {
     let mut changed = false;
-    for &state in states.iter().rev() {
+    for &(state, count) in states.iter().rev() {
         let label = agent_state_label(state);
         let (_, rect) = ui.allocate_space(Vec2::splat(AGENT_FILTER_SIZE));
         let response = ui.interact(
@@ -266,8 +266,26 @@ fn agent_filter_buttons(
             }
             changed = true;
         }
-        paint_filter_button(ui, response, search.agent_states.contains(&state), label);
-        crate::deck::paint_state(ui.painter(), rect.shrink(3.0), state);
+        let stroke = paint_filter_button(
+            ui,
+            response,
+            search.agent_states.contains(&state),
+            &format!("{label} ({count})"),
+        );
+        let icon = Rect::from_min_size(rect.min + Vec2::new(1.0, 7.0), Vec2::splat(14.0));
+        crate::deck::paint_state(ui.painter(), icon, state);
+        let badge = if count > 9 {
+            "+".to_owned()
+        } else {
+            count.to_string()
+        };
+        ui.painter().text(
+            rect.right_top() + Vec2::new(-1.0, 1.0),
+            egui::Align2::RIGHT_TOP,
+            badge,
+            FontId::proportional(10.0),
+            stroke.color,
+        );
     }
 
     let (_, rect) = ui.allocate_space(Vec2::splat(AGENT_FILTER_SIZE));
@@ -307,10 +325,18 @@ fn header(
 ) -> bool {
     let states: Vec<_> = AGENT_STATES
         .into_iter()
-        .filter(|&state| rows.iter().any(|row| row.agent_state == Some(state)))
+        .filter_map(|state| {
+            let count = rows
+                .iter()
+                .filter(|row| row.agent_state == Some(state))
+                .count();
+            (count > 0).then_some((state, count))
+        })
         .collect();
     let selected_count = search.agent_states.len();
-    search.agent_states.retain(|state| states.contains(state));
+    search
+        .agent_states
+        .retain(|active| states.iter().any(|(state, _)| state == active));
     let mut changed = search.agent_states.len() != selected_count;
     let visible_states = if search.agents_only {
         states.as_slice()
@@ -3447,6 +3473,45 @@ mod tests {
             },
         );
         assert!(search.agents_only);
+    }
+
+    #[test]
+    fn agent_state_filter_shows_live_counts_and_marks_overflow() {
+        let context = egui::Context::default();
+        context.enable_accesskit();
+        let panel = rows().pop().unwrap();
+        let mut rows: Vec<_> = (1..=10)
+            .map(|pane| Row {
+                target: Target::Pane { tab: 1, pane },
+                agent_state: Some(AgentState::Working),
+                ..panel.clone()
+            })
+            .collect();
+        let mut search = SearchState {
+            agents_only: true,
+            open: true,
+            query: "No match".into(),
+            ..Default::default()
+        };
+        let filter_id = egui::Id::new(("outliner-agent-state-filter", "Working"));
+        for (count, badge) in [(10, "+"), (9, "9"), (1, "1")] {
+            rows.truncate(count);
+            let (output, _, _) =
+                search_frame(&context, &rows, &[1], &mut search, Default::default());
+            let rect = context.read_response(filter_id).unwrap().rect;
+            assert!(output.shapes.iter().any(|shape| matches!(
+                &shape.shape, egui::Shape::Text(text)
+                    if rect.contains(text.pos) && text.galley.text() == badge
+            )));
+            let label = format!("Working ({count})");
+            let update = output.platform_output.accesskit_update.unwrap();
+            assert!(
+                update
+                    .nodes
+                    .iter()
+                    .any(|(_, node)| node.label() == Some(label.as_str()))
+            );
+        }
     }
 
     #[test]
