@@ -29,6 +29,7 @@ pub struct Row {
     pub tab_index: Option<usize>,
     /// Location within the parent, independent of the current zoom.
     pub rect: Rect,
+    pub quick: bool,
     pub focused: bool,
     pub ancestor: bool,
     pub color: Option<[u8; 3]>,
@@ -173,6 +174,7 @@ pub fn workspace_rows(
                 label,
                 tab_index: None,
                 rect: Rect::UNIT,
+                quick: window.quick,
                 focused: false,
                 ancestor: active,
                 color: tab.color,
@@ -188,6 +190,7 @@ pub fn workspace_rows(
         }
         outline.extend(rows(window, labels, tab_labels).into_iter().map(|mut row| {
             row.depth += usize::from(has_windows);
+            row.quick = window.quick;
             row.focused &= active;
             row.ancestor &= active;
             row
@@ -361,6 +364,7 @@ pub fn rows(
                 label: tab_label(tab, labels, tab_labels),
                 tab_index: Some(index),
                 rect: Rect::UNIT,
+                quick: false,
                 focused: false,
                 ancestor: active,
                 color: tab.color,
@@ -463,6 +467,7 @@ fn quad_row(
         label: names.join(", "),
         tab_index: None,
         rect,
+        quick: false,
         focused: false,
         ancestor: active && node.contains(tab.focused),
         color: tab.color,
@@ -495,6 +500,7 @@ fn pane_row(
         label: pane_label(pane, labels).to_owned(),
         tab_index: None,
         rect,
+        quick: false,
         focused: active && tab.focused == pane,
         ancestor: false,
         color: tab.color,

@@ -316,6 +316,10 @@ fn agent_filter_buttons(
     changed
 }
 
+fn idle_quick_panel(row: &Row) -> bool {
+    row.quick && row.agent_state == Some(AgentState::Idle)
+}
+
 fn header(
     ui: &mut egui::Ui,
     rows: &[Row],
@@ -328,7 +332,7 @@ fn header(
         .filter_map(|state| {
             let count = rows
                 .iter()
-                .filter(|row| row.agent_state == Some(state))
+                .filter(|row| row.agent_state == Some(state) && !idle_quick_panel(row))
                 .count();
             (count > 0).then_some((state, count))
         })
@@ -589,8 +593,23 @@ pub fn contents(
     let bold_font = bold_label_font(ui, 13.0);
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     let (accept, query_changed, navigation) = search.footer(ui);
-    let paths = pinned_paths(rows, pinned_panes);
-    let filter_changed = header(ui, rows, !paths.is_empty(), search, keep_open);
+    let mut paths = pinned_paths(rows, pinned_panes);
+    let has_pins = paths
+        .iter()
+        .any(|path| !search.agents_only || path.last().is_some_and(|row| !idle_quick_panel(row)));
+    let filter_changed = header(ui, rows, has_pins, search, keep_open);
+    let visible_rows;
+    let rows = if search.agents_only && rows.iter().any(idle_quick_panel) {
+        paths.retain(|path| path.last().is_some_and(|row| !idle_quick_panel(row)));
+        visible_rows = rows
+            .iter()
+            .filter(|row| !idle_quick_panel(row))
+            .cloned()
+            .collect::<Vec<_>>();
+        visible_rows.as_slice()
+    } else {
+        rows
+    };
     let mut results =
         (search.open || search.agents_only).then(|| crate::outliner::search(rows, &search.query));
     if search.agents_only
@@ -2552,6 +2571,7 @@ mod tests {
                 label: "Window 1 · Work".into(),
                 tab_index: None,
                 rect: crate::workspace::Rect::UNIT,
+                quick: false,
                 focused: false,
                 ancestor: true,
                 color: Some([210, 110, 70]),
@@ -2570,6 +2590,7 @@ mod tests {
                 label: "Work".into(),
                 tab_index: Some(0),
                 rect: crate::workspace::Rect::UNIT,
+                quick: false,
                 focused: false,
                 ancestor: true,
                 color: Some([210, 110, 70]),
@@ -2592,6 +2613,7 @@ mod tests {
                     height: 0.5,
                     ..crate::workspace::Rect::UNIT
                 },
+                quick: false,
                 focused: false,
                 ancestor: true,
                 color: Some([210, 110, 70]),
@@ -2615,6 +2637,7 @@ mod tests {
                     width: 0.5,
                     height: 0.5,
                 },
+                quick: false,
                 focused: true,
                 ancestor: false,
                 color: Some([210, 110, 70]),
@@ -3719,6 +3742,66 @@ mod tests {
         assert!(state_button(AgentState::Error).is_none());
         assert!(state_button(AgentState::Paused).is_some());
         assert_eq!(visible(), [true, true, true]);
+    }
+
+    #[test]
+    fn agent_filter_hides_idle_quick_terminal_and_restores_it_when_working() {
+        use crate::workspace::{Tab, WindowState, Workspace};
+
+        let mut workspace = Workspace::default();
+        for (id, tab, pane, quick) in [(1, 2, 3, false), (4, 5, 6, true)] {
+            workspace.windows.push(WindowState {
+                id,
+                tabs: vec![Tab::new(tab, pane, "/tmp".into())],
+                active_tab: 0,
+                frame: [0.0; 4],
+                quick,
+            });
+        }
+        let mut rows = crate::outliner::workspace_rows(
+            &workspace,
+            Some(4),
+            &[(3, "Regular".into()), (6, "Scratch".into())].into(),
+            &Default::default(),
+            &[4].into(),
+            &Default::default(),
+        );
+        rows[1].agent_state = Some(AgentState::Idle);
+        let context = egui::Context::default();
+        let mut search = SearchState {
+            open: true,
+            ..Default::default()
+        };
+        for (agents_only, state, visible) in [
+            (false, AgentState::Idle, true),
+            (true, AgentState::Idle, false),
+            (true, AgentState::Working, true),
+            (true, AgentState::Idle, false),
+            (false, AgentState::Idle, true),
+        ] {
+            rows[3].agent_state = Some(state);
+            search.agents_only = agents_only;
+            let (output, _, _) =
+                search_frame(&context, &rows, &[6, 3], &mut search, Default::default());
+            let widget = |id| {
+                context.viewport(|view| view.prev_pass.widgets.get(id).map(|widget| widget.rect))
+            };
+            for id in ["outliner-search-result", "outliner-pin-number"] {
+                assert!(widget(egui::Id::new((id, 3_u64))).is_some());
+                assert_eq!(widget(egui::Id::new((id, 6_u64))).is_some(), visible);
+            }
+            if !visible {
+                assert!(!output.shapes.iter().any(|shape| matches!(
+                    &shape.shape, egui::Shape::Text(text) if text.galley.text() == "Scratch"
+                )));
+                let idle = widget(egui::Id::new(("outliner-agent-state-filter", "Idle")))
+                    .expect("the regular idle pane still counts");
+                assert!(output.shapes.iter().any(|shape| matches!(
+                    &shape.shape, egui::Shape::Text(text)
+                        if idle.contains(text.pos) && text.galley.text() == "1"
+                )));
+            }
+        }
     }
 
     #[test]
