@@ -658,7 +658,12 @@ pub fn contents(
     } else {
         HashMap::new()
     };
+    let focus = results.as_deref().map_or_else(Output::default, |results| {
+        focused_panel(ui, rows, &paths, results, platform_accent, &statuses)
+    });
     let mut output = pins(ui, &paths, pinned_panes, platform_accent, &statuses);
+    output.selected = output.selected.or(focus.selected);
+    output.hovered = output.hovered.or(focus.hovered);
     if selection_changed && !accept {
         output.preview = selected_target;
     }
@@ -1043,6 +1048,57 @@ fn search_results(
         }
     });
     output
+}
+
+fn focused_panel(
+    ui: &mut egui::Ui,
+    rows: &[Row],
+    pins: &[Vec<Row>],
+    results: &[crate::outliner::SearchResult],
+    platform_accent: [u8; 3],
+    statuses: &HashMap<Target, Vec<&Row>>,
+) -> Output {
+    if pins
+        .iter()
+        .map(Vec::as_slice)
+        .chain(results.iter().map(|result| result.path.as_slice()))
+        .any(|path| path.last().is_some_and(|row| row.focused) || focused_quad(path).is_some())
+    {
+        return Output::default();
+    }
+    let Some(pane) = rows.iter().find_map(|row| match row.target {
+        Target::Pane { pane, .. } if row.focused => Some(pane),
+        _ => None,
+    }) else {
+        return Output::default();
+    };
+    let Some(path) = pinned_paths(rows, &[pane]).pop() else {
+        return Output::default();
+    };
+    let path = match path.first().map(|row| row.target) {
+        Some(Target::Window(_)) => &path[1..],
+        _ => path.as_slice(),
+    };
+    let row = path.last().unwrap();
+    let accent = TabAccent::new(row.color, platform_accent);
+    let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), ROW_HEIGHT));
+    let quad_highlight = paint_compact_focus(ui.painter(), rect, path, accent);
+    let rect = paint_working(ui.painter(), rect, row.working, rgb(accent.foreground));
+    let fill = ui.visuals().panel_fill;
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(("focused-path", pane))
+            .max_rect(rect.shrink2(Vec2::new(3.0, 2.0))),
+    );
+    compact_path(
+        &mut child,
+        path,
+        statuses,
+        None,
+        quad_highlight,
+        accent,
+        fill,
+    )
 }
 
 fn pins(
@@ -1556,6 +1612,11 @@ struct QuadHighlight {
     shape: egui::layers::ShapeIdx,
 }
 
+fn focused_quad(path: &[Row]) -> Option<usize> {
+    path.iter()
+        .position(|row| row.ancestor && matches!(row.target, Target::Quad { .. }))
+}
+
 fn paint_compact_focus(
     painter: &egui::Painter,
     rect: Rect,
@@ -1566,9 +1627,7 @@ fn paint_compact_focus(
         painter.rect_filled(rect, 4, rgb(accent.background));
         return None;
     }
-    let index = path
-        .iter()
-        .position(|row| row.ancestor && matches!(row.target, Target::Quad { .. }))?;
+    let index = focused_quad(path)?;
     // Insert the fill behind the controls before breadcrumb layout sets its right edge.
     let shape = painter.add(egui::Shape::Noop);
     Some(QuadHighlight {
@@ -4364,6 +4423,109 @@ mod tests {
             };
             assert_eq!(text.galley.job.sections[0].format.color, color);
         }
+    }
+
+    #[test]
+    fn filtered_outliner_shows_unrepresented_focus_above_pins() {
+        let mut rows = navigation_rows();
+        rows[5].depth = rows[2].depth;
+        rows[3].agent_state = Some(AgentState::Idle);
+        rows[5].agent_state = Some(AgentState::Working);
+        let accent = TabAccent::new(rows[3].color, [210, 110, 70]);
+        for (query, agents_only, pins, extra_row, name_count) in [
+            ("Tracks", false, &[5][..], true, 1),
+            ("", true, &[5], true, 1),
+            ("Missing", false, &[], true, 1),
+            ("tsts", false, &[5], false, 1),
+            ("Tasks", false, &[5], false, 0),
+            ("Missing", false, &[3], false, 1),
+            ("Missing", false, &[4], false, 0),
+        ] {
+            let context = egui::Context::default();
+            let mut search = SearchState {
+                open: !agents_only,
+                agents_only,
+                query: query.into(),
+                agent_states: vec![AgentState::Working],
+                ..Default::default()
+            };
+            let (output, interaction, _) =
+                search_frame(&context, &rows, pins, &mut search, Default::default());
+            assert_eq!(interaction, Output::default());
+            let names_drawn: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == "Tests" => Some(text),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                names_drawn.len(),
+                name_count,
+                "query {query:?}, pins {pins:?}"
+            );
+            if extra_row {
+                let label_rect = names_drawn[0].visual_bounding_rect();
+                let focus = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.fill == rgb(accent.background)
+                            && rect.rect.contains_rect(label_rect) =>
+                    {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                });
+                let focus = focus.expect("the extra row uses the focus accent");
+                for id in ["outliner-pin-number", "outliner-pin"] {
+                    assert!(context.read_response(egui::Id::new((id, 3_u64))).is_none());
+                }
+                if let Some(pin) =
+                    context.read_response(egui::Id::new(("outliner-pin-number", 5_u64)))
+                {
+                    assert!(focus.bottom() < pin.rect.top());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn filtered_focus_label_fits_above_the_search_field_at_minimum_size() {
+        let context = egui::Context::default();
+        let panel = rows().pop().unwrap();
+        let mut rows = vec![panel.clone()];
+        for (index, state) in AGENT_STATES.into_iter().enumerate() {
+            rows.push(Row {
+                target: Target::Pane {
+                    tab: 1,
+                    pane: index as Id + 4,
+                },
+                label: format!("Agent {index}"),
+                focused: false,
+                agent_state: Some(state),
+                ..panel.clone()
+            });
+        }
+        let mut search = SearchState {
+            open: true,
+            agents_only: true,
+            query: "Missing".into(),
+            ..Default::default()
+        };
+        let (output, _, _) = search_frame(
+            &context,
+            &rows,
+            &[4],
+            &mut search,
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(220.0, 120.0))),
+                ..Default::default()
+            },
+        );
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape, egui::Shape::Text(text)
+                if text.galley.text() == "Tests" && shape.clip_rect.contains_rect(text.visual_bounding_rect())
+        )));
     }
 
     #[test]
