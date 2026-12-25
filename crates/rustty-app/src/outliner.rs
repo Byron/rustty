@@ -45,12 +45,21 @@ pub struct Row {
 
 #[derive(Clone, Default)]
 pub struct Expansion {
-    open: HashSet<Target>,
+    exceptions: HashSet<Target>,
+    default_open: bool,
     focused_path: Vec<Target>,
     initialized: bool,
 }
 
 impl Expansion {
+    /// Keep new branches open until the user collapses them.
+    pub(crate) fn expanded() -> Self {
+        Self {
+            default_open: true,
+            ..Self::default()
+        }
+    }
+
     /// Initialize the visible hierarchy once, then only track focus changes.
     pub fn sync(&mut self, rows: &[Row]) -> bool {
         let branches: HashSet<_> = rows
@@ -58,14 +67,16 @@ impl Expansion {
             .filter(|pair| pair[1].depth > pair[0].depth)
             .map(|pair| pair[0].target)
             .collect();
-        self.open.retain(|target| branches.contains(target));
+        self.exceptions.retain(|target| branches.contains(target));
         let initialize = !self.initialized && !rows.is_empty();
         if initialize {
-            for row in rows {
-                if branches.contains(&row.target)
-                    && matches!(row.target, Target::Window(_) | Target::Tab(_))
-                {
-                    self.open.insert(row.target);
+            if !self.default_open {
+                for row in rows {
+                    if branches.contains(&row.target)
+                        && matches!(row.target, Target::Window(_) | Target::Tab(_))
+                    {
+                        self.exceptions.insert(row.target);
+                    }
                 }
             }
             self.initialized = true;
@@ -83,7 +94,7 @@ impl Expansion {
     }
 
     pub fn is_open(&self, target: Target) -> bool {
-        self.open.contains(&target)
+        self.default_open != self.exceptions.contains(&target)
     }
 
     pub fn toggle(&mut self, rows: &[Row], index: usize, recursive: bool) {
@@ -102,10 +113,10 @@ impl Expansion {
         };
         for index in index..end {
             if has_children(rows, index) {
-                if open {
-                    self.open.insert(rows[index].target);
+                if open != self.default_open {
+                    self.exceptions.insert(rows[index].target);
                 } else {
-                    self.open.remove(&rows[index].target);
+                    self.exceptions.remove(&rows[index].target);
                 }
             }
         }
@@ -271,6 +282,55 @@ pub fn pinned_first(rows: &[Row], pins: &[Id]) -> Vec<Row> {
 pub struct SearchResult {
     pub path: Vec<Row>,
     pub highlights: Vec<Range<usize>>,
+}
+
+/// Share prefixes of ranked matches while keeping single matches as breadcrumbs.
+pub(crate) fn search_rows(results: &[SearchResult], group_shared_paths: bool) -> Vec<Row> {
+    fn append(matches: Vec<&SearchResult>, depth: usize, rows: &mut Vec<Row>) {
+        let mut indices = HashMap::new();
+        let mut groups = Vec::<Vec<&SearchResult>>::new();
+        for result in matches {
+            let index = *indices.entry(result.path[depth].target).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[index].push(result);
+        }
+        for group in groups {
+            if let [result] = group.as_slice() {
+                let mut panel = result.path.last().unwrap().clone();
+                panel.depth = depth;
+                rows.push(panel);
+                continue;
+            }
+            let mut branch = group[0].path[depth].clone();
+            branch.depth = depth;
+            let panels = || group.iter().map(|result| result.path.last().unwrap());
+            branch.working = panels().map(|panel| panel.working).sum();
+            if matches!(branch.target, Target::Quad { .. }) {
+                let mut labels: Vec<_> = panels().map(|panel| panel.label.as_str()).collect();
+                labels.sort_unstable();
+                labels.dedup();
+                branch.label = labels.join(", ");
+            }
+            rows.push(branch);
+            append(group, depth + 1, rows);
+        }
+    }
+
+    if !group_shared_paths {
+        return results
+            .iter()
+            .filter_map(|result| result.path.last().cloned())
+            .map(|mut row| {
+                row.depth = 0;
+                row
+            })
+            .collect();
+    }
+    let mut rows = Vec::new();
+    append(results.iter().collect(), 0, &mut rows);
+    rows
 }
 
 pub fn search(rows: &[Row], query: &str) -> Vec<SearchResult> {
@@ -1114,7 +1174,7 @@ mod tests {
         );
         expansion.sync(&rows);
         assert_eq!(
-            expansion.open,
+            expansion.exceptions,
             [
                 Target::Window(100),
                 Target::Tab(1),
@@ -1178,7 +1238,7 @@ mod tests {
         expansion.sync(&rows);
         expansion.toggle(&rows, row_index(&rows, quad), false);
         expansion.toggle(&rows, row_index(&rows, Target::Tab(1)), false);
-        let before = expansion.open.clone();
+        let before = expansion.exceptions.clone();
         rows[0].label = "Renamed window".into();
         expansion.sync(&rows);
         assert!(!expansion.is_open(Target::Tab(1)));
@@ -1186,7 +1246,7 @@ mod tests {
             row.focused = row.target == Target::Pane { tab: 1, pane: 2 };
         }
         expansion.sync(&rows);
-        assert_eq!(expansion.open, before);
+        assert_eq!(expansion.exceptions, before);
         for row in &mut rows {
             row.focused = row.target == Target::Pane { tab: 1, pane: 7 };
             if matches!(row.target, Target::Quad { .. }) {
@@ -1194,7 +1254,7 @@ mod tests {
             }
         }
         expansion.sync(&rows);
-        assert_eq!(expansion.open, before);
+        assert_eq!(expansion.exceptions, before);
     }
 
     #[test]

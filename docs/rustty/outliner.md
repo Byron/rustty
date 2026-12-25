@@ -64,15 +64,16 @@ for dragging, while the pin icon shows a pointing hand for clicking to unpin.
 Clicking the pin icon or toggling an existing pin removes it. Pins and their order
 are saved with the workspace, and closing a panel removes its pin.
 
-With the Outliner focused, press `/` to open a search field at the bottom. The tree
-immediately becomes a list with one full breadcrumb row per panel, like pins.
-Typing filters those rows in fuzzy-match order, with the closest matches first.
-Search ignores case and permits gaps between letters; matched characters in panel
-names are highlighted. Pinned entries remain above the results.
+With the Outliner focused, press `/` to open a search field at the bottom.
+Search ignores case and permits gaps between letters. Matched characters in panel
+names are highlighted. The funnel button filters for panels with agents and
+combines with text search.
 
-The funnel button filters for panels with agents and combines with text search.
-The Pinned section keeps all pinned panels visible, regardless of this filter.
-Ancestors stay on each matching panel's row instead of adding separate tree levels.
+With a filter active, matching panels share window, tab, and quad rows where
+they have common ancestors. Use the disclosure buttons to collapse or expand
+these branches. They start expanded and follow the order of their best match.
+An individual match keeps its breadcrumb. Pins stay above the results, with the
+idle Quick Terminal hidden while the agent filter is active.
 
 Hover over a panel row to see any context, program status, or user variables
 reported by that panel. The tooltip lists keys and values under OSC 3008,
@@ -146,17 +147,17 @@ square for panel zoom, and a filled square inside an empty square for panel zoom
 within a quad. The same symbols appear in a single-tab window's header.
 
 The focused panel has a solid accent background in the tree, the Pinned section,
-and filtered results. When a different panel shares the focused quad, its pin
-or filtered row is highlighted through the quad icon, with its own icon and name
-in their usual colors. In the tree, the focused panel's window, tab, and quad
+and filtered results. When a different panel shares the focused quad, its compact
+breadcrumb is highlighted through the quad icon, with its own icon and name
+in their usual colors. In a tree, the focused panel's window, tab, and quad
 have a subtle accent background and an accent line. Focus changes scroll only
 when the deepest visible highlighted entry is outside the viewport, moving just
 enough to reveal it.
 Collapsed branches stay collapsed; the entry may be a quad or tab instead of
 the panel. Ordinary scrolling remains under your control.
 
-On first open, windows and tabs expand to show quads with their panels collapsed,
-or panels directly where there are no quads. Click a branch's
+In the unfiltered tree, windows and tabs initially expand to show quads with their
+panels collapsed, or panels directly where there are no quads. Click a branch's
 `+` or `−` button to expand or collapse one level; Shift-click applies the same change
 to all its descendants. These buttons only change the tree's visibility, leaving
 terminal focus and zoom alone. Expansion is preserved when panel focus changes

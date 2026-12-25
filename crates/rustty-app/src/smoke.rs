@@ -7010,15 +7010,8 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
             {
                 return Err("Outliner agent filter hid a pinned panel".into());
             }
-            let compact_rows = [first, second, second_last]
-                .map(|pane| widget_bounds(app, egui::Id::new(("outliner-search-result", pane))));
-            if compact_rows.iter().any(Option::is_none)
-                || compact_rows.windows(2).any(|pair| {
-                    let (previous, next) = (pair[0].unwrap(), pair[1].unwrap());
-                    (next.top() - previous.bottom() - 2.0).abs() > 0.5
-                })
-            {
-                return Err("Outliner agent results added separate ancestor lines".into());
+            if widget_bounds(app, disclosure(Target::Tab(second_tab))).is_none() {
+                return Err("Outliner agent results did not group panels from the same tab".into());
             }
             app.draw_outliner(event_loop, Some(&directory.join("outliner-agents.png")))?;
         }
@@ -8077,7 +8070,7 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
             "native_search_focus_checked": native_focus_available,
             "native_minimization_checked": native_focus_available,
             "background": app.background_smoke,
-            "checks": ["outliner-native-window", "outliner-hierarchy", "outliner-working-counts", "outliner-disclosure", "outliner-agent-filter", "outliner-agent-compact-rows", "outliner-command-stationary-hover", "outliner-command-restore-focus-zoom", "outliner-command-click-commits", "outliner-command-release-outside", "outliner-command-official-selection", "outliner-command-focus-transfer", "outliner-command-preserves-pin-edits", "outliner-command-deactivation", "outliner-navigation", "outliner-zoom", "outliner-single-tab-bar", "outliner-narrow-tab-bar", "outliner-tab-hover", "outliner-tab-hover-pins", "outliner-tab-hover-zoom", "outliner-pins", "outliner-pin-drag", "outliner-search", "outliner-search-navigation", "outliner-terminal-input", "outliner-quick-terminal", "outliner-close"],
+            "checks": ["outliner-native-window", "outliner-hierarchy", "outliner-working-counts", "outliner-disclosure", "outliner-agent-filter", "outliner-agent-shared-branches", "outliner-command-stationary-hover", "outliner-command-restore-focus-zoom", "outliner-command-click-commits", "outliner-command-release-outside", "outliner-command-official-selection", "outliner-command-focus-transfer", "outliner-command-preserves-pin-edits", "outliner-command-deactivation", "outliner-navigation", "outliner-zoom", "outliner-single-tab-bar", "outliner-narrow-tab-bar", "outliner-tab-hover", "outliner-tab-hover-pins", "outliner-tab-hover-zoom", "outliner-pins", "outliner-pin-drag", "outliner-search", "outliner-search-navigation", "outliner-terminal-input", "outliner-quick-terminal", "outliner-close"],
             "captures": ["outliner.png", "outliner-collapsed.png", "outliner-agents.png", "outliner-command-preview.png", "outliner-tab-hover.png", "outliner-tab-hover-panels.png", "outliner-terminal.png", "outliner-quad.png", "outliner-quad-terminal.png", "outliner-nested.png", "outliner-nested-terminal.png", "outliner-pane.png", "outliner-pane-terminal.png", "outliner-narrow-terminal.png", "outliner-pinned.png", "outliner-pinned-terminal.png", "outliner-search.png", "outliner-search-empty.png", "outliner-search-navigation.png", "outliner-windows.png", "outliner-other-window.png", "outliner-quick.png", "outliner-flat.png"]
         }))?,
     )?;

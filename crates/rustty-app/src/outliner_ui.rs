@@ -636,12 +636,39 @@ pub fn contents(
         });
     }
     let searching = search.open || search.agents_only;
-    let panes: Vec<_> = results
+    let filtered_rows = results.as_deref().map(|results| {
+        crate::outliner::search_rows(
+            results,
+            search.agents_only || !search.query.trim().is_empty(),
+        )
+    });
+    let tree = filtered_rows.as_deref().unwrap_or(rows);
+    let matches: HashMap<_, _> = results
         .as_deref()
         .unwrap_or_default()
         .iter()
-        .filter_map(|result| match result.path.last()?.target {
-            target @ Target::Pane { pane, .. } => Some((pane, target)),
+        .filter_map(|result| Some((result.path.last()?.target, result)))
+        .collect();
+    let expansion_id = ui.id().with(if searching {
+        "outliner-filtered-expansion"
+    } else {
+        "outliner-expansion"
+    });
+    let mut expansion = ui
+        .data(|data| data.get_temp::<Expansion>(expansion_id))
+        .unwrap_or_else(|| {
+            if searching {
+                Expansion::expanded()
+            } else {
+                Expansion::default()
+            }
+        });
+    let changed = expansion.sync(rows);
+    let visible = expansion.visible(tree);
+    let panes: Vec<_> = visible
+        .iter()
+        .filter_map(|&index| match tree[index].target {
+            target @ Target::Pane { pane, .. } if searching => Some((pane, target)),
             _ => None,
         })
         .collect();
@@ -677,25 +704,35 @@ pub fn contents(
     } else {
         HashMap::new()
     };
-    let focus = results.as_deref().map_or_else(Output::default, |results| {
-        focused_panel(ui, rows, &paths, results, platform_accent, &statuses)
-    });
+    let mut focus = Output::default();
+    if searching
+        && !visible.iter().any(|&index| {
+            let row = &tree[index];
+            row.focused
+                || row.ancestor
+                || matches
+                    .get(&row.target)
+                    .is_some_and(|result| focused_quad(&result.path[row.depth..]).is_some())
+        })
+    {
+        focus = focused_panel(ui, rows, &paths, platform_accent, &statuses);
+    }
     let mut output = pins(ui, &paths, pinned_panes, platform_accent, &statuses);
     output.selected = output.selected.or(focus.selected);
     output.hovered = output.hovered.or(focus.hovered);
     if selection_changed && !accept {
         output.preview = selected_target;
     }
-    let expansion_id = ui.id().with("outliner-expansion");
-    let mut expansion = ui
-        .data(|data| data.get_temp::<Expansion>(expansion_id))
-        .unwrap_or_default();
     if searching {
         let results = search_results(
             ui,
-            results.as_deref().unwrap_or_default(),
-            search.selected_pane,
-            query_changed || selection_changed || filter_changed,
+            (tree, &visible),
+            &mut expansion,
+            &matches,
+            (
+                search.selected_pane,
+                query_changed || selection_changed || filter_changed,
+            ),
             platform_accent,
             &statuses,
         );
@@ -709,8 +746,6 @@ pub fn contents(
         output.selected = results.selected.or(output.selected);
         output.hovered = results.hovered.or(output.hovered);
     } else {
-        let changed = expansion.sync(rows);
-        let visible = expansion.visible(rows);
         let focus = visible
             .iter()
             .rev()
@@ -726,195 +761,16 @@ pub fn contents(
             ui.spacing_mut().item_spacing.y = 2.0;
             for index in visible {
                 let row = &rows[index];
-                let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), ROW_HEIGHT));
-                let left = rect.left() + 7.0 + row.depth as f32 * INDENT;
-                let branch = has_children(rows, index);
-                let selection_rect = if branch {
-                    Rect::from_min_max(Pos2::new(left + INDENT, rect.top()), rect.max)
-                } else {
-                    rect
-                };
-                let response = ui.interact(
-                    selection_rect,
-                    egui::Id::new(("outliner-row", row.target)),
-                    Sense::click(),
+                let pinned = matches!(row.target, Target::Pane { pane, .. } if pinned_panes.contains(&pane));
+                let response = paint_tree_row(
+                    ui, rows, index, &mut expansion, pinned,
+                    TabAccent::new(row.color, platform_accent), &bold_font,
                 );
-                let accent = TabAccent::new(row.color, platform_accent);
-                let accent_color = rgb(accent.background);
-                let foreground = if row.focused {
-                    rgb(accent.foreground)
-                } else {
-                    ui.visuals().text_color()
-                };
-                let fill = if row.focused {
-                    accent_color
-                } else if row.ancestor {
-                    accent_color.gamma_multiply(0.15)
-                } else if response.hovered() {
-                    ui.visuals().widgets.hovered.bg_fill
-                } else {
-                    Color32::TRANSPARENT
-                };
-                ui.painter().rect_filled(rect, 4, fill);
-                if response.has_focus() {
-                    ui.painter().rect_stroke(
-                        rect.shrink(0.5),
-                        4,
-                        Stroke::new(1.0, foreground),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                if row.ancestor || matches!(row.target, Target::Tab(_)) && row.color.is_some() {
-                    ui.painter().line_segment(
-                        [
-                            Pos2::new(left - 4.0, rect.top() + 6.0),
-                            Pos2::new(left - 4.0, rect.bottom() - 6.0),
-                        ],
-                        Stroke::new(2.0, accent_color),
-                    );
-                }
-                if branch {
-                    let open = expansion.is_open(row.target);
-                    let bounds = Rect::from_center_size(
-                        Pos2::new(left + INDENT / 2.0, rect.center().y),
-                        Vec2::new(INDENT, ROW_HEIGHT),
-                    );
-                    let disclosure = ui.interact(
-                        bounds,
-                        egui::Id::new(("outliner-disclosure", row.target)),
-                        Sense::click(),
-                    );
-                    let icon = Rect::from_center_size(bounds.center(), Vec2::splat(11.0));
-                    if disclosure.hovered() || disclosure.has_focus() {
-                        ui.painter().rect_filled(
-                            bounds.shrink2(Vec2::new(0.0, 4.0)),
-                            2,
-                            ui.visuals().widgets.hovered.bg_fill,
-                        );
-                    }
-                    ui.painter().rect_stroke(
-                        icon,
-                        1,
-                        Stroke::new(1.0, foreground),
-                        egui::StrokeKind::Inside,
-                    );
-                    ui.painter().hline(
-                        icon.x_range().shrink(3.0),
-                        icon.center().y,
-                        Stroke::new(1.0, foreground),
-                    );
-                    if !open {
-                        ui.painter().vline(
-                            icon.center().x,
-                            icon.y_range().shrink(3.0),
-                            Stroke::new(1.0, foreground),
-                        );
-                    }
-                    let verb = if open { "Collapse" } else { "Expand" };
-                    disclosure.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::WidgetType::Button,
-                            ui.is_enabled(),
-                            format!("{verb} {}", description(row)),
-                        )
-                    });
-                    ui.ctx()
-                        .accesskit_node_builder(disclosure.id, |node| node.set_expanded(open));
-                    if disclosure.clicked() {
-                        expansion.toggle(rows, index, ui.input(|input| input.modifiers.shift));
-                        ui.ctx().request_repaint();
-                    }
-                    disclosure.on_hover_text(format!(
-                        "{verb} this level · Shift-click to {verb} all descendants"
-                    ));
-                }
-                let left = left + INDENT + 3.0;
-                let text_left = if let Some(index) = row.tab_index {
-                    let shortcut = format!("Cmd+{}", index + 1);
-                    let galley = ui.painter().layout_no_wrap(
-                        shortcut,
-                        FontId::proportional(11.0),
-                        if row.ancestor {
-                            accent_color
-                        } else {
-                            ui.visuals().weak_text_color()
-                        },
-                    );
-                    let width = galley.size().x;
-                    ui.painter().galley(
-                        Pos2::new(left, rect.center().y - galley.size().y / 2.0),
-                        galley,
-                        foreground,
-                    );
-                    left + width + 10.0
-                } else {
-                    paint_row_icons(
-                        ui.painter(),
-                        Rect::from_min_max(Pos2::new(left, rect.top()), rect.max),
-                        row,
-                        foreground,
-                    );
-                    left + row_icon_width(row) + CRUMB_ICON_GAP
-                };
-                let pinned =
-                    matches!(row.target, Target::Pane { pane, .. } if pinned_panes.contains(&pane));
-                let mut label_rect = rect;
-                if row.tmuxx.is_some() {
-                    let tag = Rect::from_center_size(Pos2::new(rect.right() - TMUXX_TAG_WIDTH / 2.0 - 4.0, rect.center().y), Vec2::new(TMUXX_TAG_WIDTH, 18.0));
-                    paint_tmuxx_tag(ui.painter(), tag, foreground, "tmuxx");
-                    label_rect.max.x = tag.left() - 6.0;
-                }
-                if pinned {
-                    paint_pin(
-                        ui.painter(),
-                        Rect::from_center_size(
-                            Pos2::new(label_rect.right() - 11.0, rect.center().y),
-                            Vec2::splat(14.0),
-                        ),
-                        foreground,
-                    );
-                    label_rect.max.x -= 20.0;
-                }
-                label_rect.min.x = text_left.min(label_rect.right());
-                let label_rect = paint_working(ui.painter(), label_rect, row.working, if row.focused {
-                    foreground
-                } else {
-                    ui.visuals().weak_text_color()
-                });
-                if !matches!(row.target, Target::Quad { .. }) || !expansion.is_open(row.target) {
-                    paint_label(
-                        ui,
-                        (&row.label, &row.metadata_icons),
-                        label_rect,
-                        text_left,
-                        foreground,
-                        &[],
-                        Some((
-                            &bold_font,
-                            LabelBackground {
-                                fill: ui.visuals().panel_fill.blend(fill),
-                                accent: accent_color,
-                            },
-                        )),
-                    );
-                }
                 if (changed || selection_changed) && focus == Some(index)
                     && !ui.input(|input| input.modifiers.command)
                 {
                     response.scroll_to_me(None);
                 }
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::SelectableLabel,
-                        ui.is_enabled(),
-                        row.focused,
-                        if pinned {
-                            format!("{} · Pinned", description(row))
-                        } else {
-                            description(row)
-                        },
-                    )
-                });
                 if response.clicked() {
                     response.surrender_focus();
                     output.selected = Some(row.target);
@@ -943,11 +799,214 @@ pub fn contents(
     output
 }
 
+fn paint_tree_row(
+    ui: &mut egui::Ui,
+    rows: &[Row],
+    index: usize,
+    expansion: &mut Expansion,
+    pinned: bool,
+    accent: TabAccent,
+    bold_font: &FontId,
+) -> egui::Response {
+    let row = &rows[index];
+    let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), ROW_HEIGHT));
+    let left = rect.left() + 7.0 + row.depth as f32 * INDENT;
+    let branch = has_children(rows, index);
+    let selection_rect = if branch {
+        Rect::from_min_max(Pos2::new(left + INDENT, rect.top()), rect.max)
+    } else {
+        rect
+    };
+    let response = ui.interact(
+        selection_rect,
+        egui::Id::new(("outliner-row", row.target)),
+        Sense::click(),
+    );
+    let accent_color = rgb(accent.background);
+    let foreground = if row.focused {
+        rgb(accent.foreground)
+    } else {
+        ui.visuals().text_color()
+    };
+    let fill = if row.focused {
+        accent_color
+    } else if row.ancestor {
+        accent_color.gamma_multiply(0.15)
+    } else if response.hovered() {
+        ui.visuals().widgets.hovered.bg_fill
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, 4, fill);
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.shrink(0.5),
+            4,
+            Stroke::new(1.0, foreground),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if row.ancestor || matches!(row.target, Target::Tab(_)) && row.color.is_some() {
+        ui.painter().line_segment(
+            [
+                Pos2::new(left - 4.0, rect.top() + 6.0),
+                Pos2::new(left - 4.0, rect.bottom() - 6.0),
+            ],
+            Stroke::new(2.0, accent_color),
+        );
+    }
+    if branch {
+        let open = expansion.is_open(row.target);
+        let bounds = Rect::from_center_size(
+            Pos2::new(left + INDENT / 2.0, rect.center().y),
+            Vec2::new(INDENT, ROW_HEIGHT),
+        );
+        let disclosure = ui.interact(
+            bounds,
+            egui::Id::new(("outliner-disclosure", row.target)),
+            Sense::click(),
+        );
+        let icon = Rect::from_center_size(bounds.center(), Vec2::splat(11.0));
+        if disclosure.hovered() || disclosure.has_focus() {
+            ui.painter().rect_filled(
+                bounds.shrink2(Vec2::new(0.0, 4.0)),
+                2,
+                ui.visuals().widgets.hovered.bg_fill,
+            );
+        }
+        ui.painter().rect_stroke(
+            icon,
+            1,
+            Stroke::new(1.0, foreground),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().hline(
+            icon.x_range().shrink(3.0),
+            icon.center().y,
+            Stroke::new(1.0, foreground),
+        );
+        if !open {
+            ui.painter().vline(
+                icon.center().x,
+                icon.y_range().shrink(3.0),
+                Stroke::new(1.0, foreground),
+            );
+        }
+        let verb = if open { "Collapse" } else { "Expand" };
+        disclosure.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                ui.is_enabled(),
+                format!("{verb} {}", description(row)),
+            )
+        });
+        ui.ctx()
+            .accesskit_node_builder(disclosure.id, |node| node.set_expanded(open));
+        if disclosure.clicked() {
+            expansion.toggle(rows, index, ui.input(|input| input.modifiers.shift));
+            ui.ctx().request_repaint();
+        }
+        disclosure.on_hover_text(format!(
+            "{verb} this level · Shift-click to {verb} all descendants"
+        ));
+    }
+    let left = left + INDENT + 3.0;
+    let text_left = if let Some(index) = row.tab_index {
+        let shortcut = format!("Cmd+{}", index + 1);
+        let galley = ui.painter().layout_no_wrap(
+            shortcut,
+            FontId::proportional(11.0),
+            if row.ancestor {
+                accent_color
+            } else {
+                ui.visuals().weak_text_color()
+            },
+        );
+        let width = galley.size().x;
+        ui.painter().galley(
+            Pos2::new(left, rect.center().y - galley.size().y / 2.0),
+            galley,
+            foreground,
+        );
+        left + width + 10.0
+    } else {
+        paint_row_icons(
+            ui.painter(),
+            Rect::from_min_max(Pos2::new(left, rect.top()), rect.max),
+            row,
+            foreground,
+        );
+        left + row_icon_width(row) + CRUMB_ICON_GAP
+    };
+    let mut label_rect = rect;
+    if row.tmuxx.is_some() {
+        let tag = Rect::from_center_size(
+            Pos2::new(rect.right() - TMUXX_TAG_WIDTH / 2.0 - 4.0, rect.center().y),
+            Vec2::new(TMUXX_TAG_WIDTH, 18.0),
+        );
+        paint_tmuxx_tag(ui.painter(), tag, foreground, "tmuxx");
+        label_rect.max.x = tag.left() - 6.0;
+    }
+    if pinned {
+        paint_pin(
+            ui.painter(),
+            Rect::from_center_size(
+                Pos2::new(label_rect.right() - 11.0, rect.center().y),
+                Vec2::splat(14.0),
+            ),
+            foreground,
+        );
+        label_rect.max.x -= 20.0;
+    }
+    label_rect.min.x = text_left.min(label_rect.right());
+    let label_rect = paint_working(
+        ui.painter(),
+        label_rect,
+        row.working,
+        if row.focused {
+            foreground
+        } else {
+            ui.visuals().weak_text_color()
+        },
+    );
+    if !matches!(row.target, Target::Quad { .. }) || !expansion.is_open(row.target) {
+        paint_label(
+            ui,
+            (&row.label, &row.metadata_icons),
+            label_rect,
+            text_left,
+            foreground,
+            &[],
+            Some((
+                bold_font,
+                LabelBackground {
+                    fill: ui.visuals().panel_fill.blend(fill),
+                    accent: accent_color,
+                },
+            )),
+        );
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            ui.is_enabled(),
+            row.focused,
+            if pinned {
+                format!("{} · Pinned", description(row))
+            } else {
+                description(row)
+            },
+        )
+    });
+    response
+}
+
 fn search_results(
     ui: &mut egui::Ui,
-    results: &[crate::outliner::SearchResult],
-    selected_pane: Option<Id>,
-    changed: bool,
+    (rows, visible): (&[Row], &[usize]),
+    expansion: &mut Expansion,
+    matches: &HashMap<Target, &crate::outliner::SearchResult>,
+    (selected_pane, changed): (Option<Id>, bool),
     platform_accent: [u8; 3],
     statuses: &HashMap<Target, Vec<&Row>>,
 ) -> Output {
@@ -962,13 +1021,27 @@ fn search_results(
         .auto_shrink([false, false])
         .animated(false);
     let mut output = Output::default();
+    let bold_font = bold_label_font(ui, 13.0);
+    let no_statuses = HashMap::new();
     scroll.show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        if results.is_empty() {
+        if rows.is_empty() {
             ui.weak("No matching panels");
         }
-        for result in results {
-            let Some(row) = result.path.last() else {
+        for &index in visible {
+            let row = &rows[index];
+            let accent = TabAccent::new(row.color, platform_accent);
+            let Some(result) = matches.get(&row.target) else {
+                let response =
+                    paint_tree_row(ui, rows, index, expansion, false, accent, &bold_font);
+                if response.clicked() {
+                    response.surrender_focus();
+                    output.selected = Some(row.target);
+                }
+                if response.hovered() {
+                    output.hovered = Some(row.target);
+                }
+                row_tooltip(response, row, "", row.tmuxx.as_deref());
                 continue;
             };
             let Target::Pane { pane, .. } = row.target else {
@@ -981,7 +1054,6 @@ fn search_results(
                 Sense::click(),
             );
             let active = selected_pane == Some(pane);
-            let accent = TabAccent::new(row.color, platform_accent);
             let color = if row.focused {
                 rgb(accent.foreground)
             } else {
@@ -997,9 +1069,10 @@ fn search_results(
                 Color32::TRANSPARENT
             };
             ui.painter().rect_filled(rect, 3, fill);
-            let breadcrumb = match result.path.first().map(|row| row.target) {
-                Some(Target::Window(_)) => &result.path[1..],
-                _ => &result.path,
+            let breadcrumb = &result.path[row.depth..];
+            let breadcrumb = match breadcrumb.first().map(|row| row.target) {
+                Some(Target::Window(_)) => &breadcrumb[1..],
+                _ => breadcrumb,
             };
             let quad_highlight = paint_compact_focus(ui.painter(), rect, breadcrumb, accent);
             if active {
@@ -1010,7 +1083,7 @@ fn search_results(
                     egui::StrokeKind::Inside,
                 );
             }
-            let label_rect = paint_working(
+            let mut label_rect = paint_working(
                 ui.painter(),
                 rect,
                 row.working,
@@ -1020,6 +1093,10 @@ fn search_results(
                     ui.visuals().weak_text_color()
                 },
             );
+            if row.depth > 0 {
+                let indent = (row.depth + 1) as f32 * INDENT;
+                label_rect.min.x += indent.min((label_rect.width() - 100.0).max(0.0));
+            }
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
                     .id_salt(("search-path", pane))
@@ -1028,7 +1105,11 @@ fn search_results(
             let interaction = compact_path(
                 &mut child,
                 breadcrumb,
-                statuses,
+                if row.depth > 0 {
+                    &no_statuses
+                } else {
+                    statuses
+                },
                 Some(&result.highlights),
                 quad_highlight,
                 accent,
@@ -1073,14 +1154,11 @@ fn focused_panel(
     ui: &mut egui::Ui,
     rows: &[Row],
     pins: &[Vec<Row>],
-    results: &[crate::outliner::SearchResult],
     platform_accent: [u8; 3],
     statuses: &HashMap<Target, Vec<&Row>>,
 ) -> Output {
     if pins
         .iter()
-        .map(Vec::as_slice)
-        .chain(results.iter().map(|result| result.path.as_slice()))
         .any(|path| path.last().is_some_and(|row| row.focused) || focused_quad(path).is_some())
     {
         return Output::default();
@@ -3361,7 +3439,7 @@ mod tests {
     }
 
     #[test]
-    fn search_and_agent_filter_give_each_panel_one_full_breadcrumb_row() {
+    fn filters_share_ancestors_while_keeping_each_panel_selectable() {
         for agents_only in [false, true] {
             for query in ["", "Same"] {
                 let context = egui::Context::default();
@@ -3390,6 +3468,10 @@ mod tests {
                 assert_eq!(rects[0].height(), ROW_HEIGHT);
                 assert_eq!(rects[1].top() - rects[0].top(), ROW_HEIGHT + 2.0);
                 assert_eq!(rects[0].left(), rects[1].left());
+                let grouped = agents_only || !query.is_empty();
+                let disclosure =
+                    context.read_response(egui::Id::new(("outliner-disclosure", Target::Tab(1))));
+                assert_eq!(disclosure.is_some(), grouped);
                 assert_eq!(
                     output
                         .shapes
@@ -3398,8 +3480,8 @@ mod tests {
                             &shape.shape, egui::Shape::Text(text) if text.galley.text() == "Work"
                         ))
                         .count(),
-                    2,
-                    "each panel includes its tab breadcrumb on the same line"
+                    if grouped { 1 } else { 2 },
+                    "a shared tab has one label while filtering"
                 );
                 assert_eq!(
                     search_click(&context, &rows, &mut search, rects[1].center()).selected,
@@ -3852,7 +3934,7 @@ mod tests {
     }
 
     #[test]
-    fn search_repeats_ancestor_paths_and_navigates_in_fuzzy_rank_order() {
+    fn search_orders_branches_by_best_match_and_navigates_visible_panels() {
         let context = egui::Context::default();
         let mut rows = navigation_rows();
         rows[3].label = "Panel".into();
@@ -3885,20 +3967,20 @@ mod tests {
             search_frame(&context, &rows, &[], &mut search, Default::default());
         }
         let (output, _, _) = search_frame(&context, &rows, &[], &mut search, Default::default());
-        assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Work")).count(), 4);
+        assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Work")).count(), 2);
         let result = |pane| {
             context
                 .read_response(egui::Id::new(("outliner-search-result", pane)))
                 .unwrap()
                 .rect
         };
-        let rects = [3_u64, 23, 4, 5].map(result);
+        let rects = [3_u64, 4, 5, 23].map(result);
         assert!(
             rects
                 .windows(2)
                 .all(|pair| pair[0].bottom() < pair[1].top())
         );
-        for pane in [3, 23, 4, 5, 3] {
+        for pane in [3, 4, 5, 23, 3] {
             let (_, output, _) = search_frame(
                 &context,
                 &rows,
@@ -3917,6 +3999,40 @@ mod tests {
                 })
             );
         }
+        let disclosure = context
+            .read_response(egui::Id::new(("outliner-disclosure", Target::Window(10))))
+            .unwrap()
+            .rect;
+        assert_eq!(
+            search_click(&context, &rows, &mut search, disclosure.center()).selected,
+            None
+        );
+        search_frame(&context, &rows, &[], &mut search, Default::default());
+        assert!(context.viewport(|view| {
+            view.prev_pass
+                .widgets
+                .get(egui::Id::new(("outliner-search-result", 3_u64)))
+                .is_none()
+        }));
+        let (_, output, _) = search_frame(
+            &context,
+            &rows,
+            &[],
+            &mut search,
+            egui::RawInput {
+                events: vec![control_key(egui::Key::N, false)],
+                ..Default::default()
+            },
+        );
+        assert_eq!(output.preview, Some(Target::Pane { tab: 21, pane: 23 }));
+        search_click(&context, &rows, &mut search, disclosure.center());
+        search_frame(&context, &rows, &[], &mut search, Default::default());
+        assert!(context.viewport(|view| {
+            view.prev_pass
+                .widgets
+                .get(egui::Id::new(("outliner-search-result", 3_u64)))
+                .is_some()
+        }));
     }
 
     #[test]
