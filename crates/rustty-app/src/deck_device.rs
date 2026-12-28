@@ -106,6 +106,15 @@ pub enum Action {
 struct Update {
     board: Option<Board>,
     brightness_steps: u8,
+    slept: bool,
+}
+
+impl Update {
+    fn submit(&mut self, board: Board) {
+        // Sleep and wake can both arrive during a single USB operation.
+        self.slept |= !board.screens_awake;
+        self.board = Some(board);
+    }
 }
 
 pub struct Worker {
@@ -140,7 +149,10 @@ impl Worker {
 
     /// Replace the single pending snapshot; status bursts cannot queue renders.
     pub fn submit(&self, board: Board) {
-        self.latest.lock().unwrap_or_else(|e| e.into_inner()).board = Some(board);
+        self.latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .submit(board);
     }
     pub fn request_brightness(&self) {
         let mut update = self.latest.lock().unwrap_or_else(|e| e.into_inner());
@@ -731,7 +743,7 @@ fn run(
                 board = latest;
             }
             gestures.reconcile(&board, emit);
-            if screens_awake != board.screens_awake {
+            if screens_awake != board.screens_awake || (update.slept && board.screens_awake) {
                 display_brightness = if board.screens_awake { brightness } else { 15 };
                 device.brightness(display_brightness)?;
                 screens_awake = board.screens_awake;
@@ -1753,7 +1765,15 @@ mod tests {
                     }
                     self.latest.lock().unwrap().board = Some(board);
                 }
-                if count == 22 {
+                if count == 34 {
+                    let mut update = self.latest.lock().unwrap();
+                    let mut board = self.board.clone();
+                    board.screens_awake = false;
+                    update.submit(board.clone());
+                    board.screens_awake = true;
+                    update.submit(board);
+                }
+                if count == 50 {
                     self.stopping.store(true, Ordering::Release);
                 }
                 let mut buttons = vec![false; 15];
@@ -1798,9 +1818,9 @@ mod tests {
             assert_eq!(
                 device.writes.borrow().as_slice(),
                 if initially_awake {
-                    &[75, 15, 75][..]
+                    &[75, 15, 75, 75][..]
                 } else {
-                    &[15, 75][..]
+                    &[15, 75, 75][..]
                 }
             );
             assert_eq!(actions.borrow()[0], (15, Action::Connected));
@@ -1822,9 +1842,16 @@ mod tests {
                     .uploads
                     .borrow()
                     .iter()
-                    .any(|(at, key)| *at >= 18 && *key == 12),
+                    .any(|(at, key)| (18..=19).contains(at) && *key == 12),
                 "the second press works before its unchanged artwork is reuploaded"
             );
+            let mut refreshed = [0; 15];
+            for &(at, key) in device.uploads.borrow().iter() {
+                if at >= 34 {
+                    refreshed[key] += 1;
+                }
+            }
+            assert_eq!(refreshed, [1; 15], "refresh every key once after wake");
         }
     }
 
