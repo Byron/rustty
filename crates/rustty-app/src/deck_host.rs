@@ -118,6 +118,18 @@ impl Connection {
             let _ = self.discovery.take().unwrap().join();
         }
     }
+    #[cfg(any(target_os = "macos", test))]
+    fn screens_awake(&mut self, awake: bool, now: Instant) {
+        if awake && !self.dashboard.board.screens_awake && !self.retry_delay.is_zero() {
+            self.retry_delay = Duration::ZERO;
+            if !self.busy()
+                && let Some(next) = &mut self.next_check
+            {
+                *next = (*next).min(discovery_deadline(now, self.last_check));
+            }
+        }
+        self.dashboard.screens_awake(awake);
+    }
     fn retry_deadline(&mut self, now: Instant, failed: bool) -> Instant {
         if failed {
             // A device held by another controller can be discoverable but never openable.
@@ -505,7 +517,7 @@ impl App {
     }
     #[cfg(target_os = "macos")]
     pub(super) fn deck_screens_awake(&mut self, awake: bool) {
-        self.deck.dashboard.screens_awake(awake);
+        self.deck.screens_awake(awake, Instant::now());
         self.sync_deck();
         if let Some(worker) = &self.deck.worker {
             worker.submit(self.deck.dashboard.board.clone());
@@ -1630,6 +1642,35 @@ mod tests {
         }
         connection.stop();
         assert_eq!(connection.retry_deadline(now, true), next_second);
+    }
+    #[test]
+    fn wake_restarts_failed_opens_without_accelerating_absent_device_checks() {
+        let now = Instant::now();
+        let mut connection = Connection {
+            last_check: Some(now),
+            next_check: Some(now + Duration::from_secs(30)),
+            retry_delay: Duration::from_secs(30),
+            ..Connection::default()
+        };
+        connection.screens_awake(false, now);
+        assert_eq!(connection.deadline(), Some(now + Duration::from_secs(30)));
+        connection.screens_awake(true, now);
+        assert_eq!(connection.deadline(), Some(now + Duration::from_secs(1)));
+        assert_eq!(
+            connection.retry_deadline(now, true),
+            now + Duration::from_secs(1)
+        );
+        connection.screens_awake(true, now);
+        assert_eq!(connection.retry_delay, Duration::from_secs(1));
+
+        connection.retry_delay = Duration::ZERO;
+        connection.next_check = Some(now + Duration::from_millis(1500));
+        connection.screens_awake(false, now);
+        connection.screens_awake(true, now);
+        assert_eq!(
+            connection.deadline(),
+            Some(now + Duration::from_millis(1500))
+        );
     }
     #[test]
     fn task_labels_follow_local_project_task_names() {

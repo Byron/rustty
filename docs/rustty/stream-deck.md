@@ -54,8 +54,8 @@ unrelated controllers. Reloading Rustty settings enables/disables discovery and
 connection ownership. Unplugging or USB errors leave terminals running.
 
 When discovery or connection fails, retries wait 1, 2, 4, 8, 16, then 30 seconds
-between attempts, staying at 30 seconds until the device connects successfully.
-Changing `stream-deck` or `stream-deck-serial` resets the delay. Checks for an
+between attempts. A successful connection, a change to `stream-deck` or
+`stream-deck-serial`, or a macOS display wake resets the delay. Checks for an
 absent device still run once a second. After repeated failures, releasing the
 device from another controller can therefore take up to 30 seconds to reconnect.
 
