@@ -1113,8 +1113,7 @@ fn search_results(
                 },
                 Some(&result.highlights),
                 quad_highlight,
-                accent,
-                ui.visuals().panel_fill.blend(fill),
+                Some((accent, ui.visuals().panel_fill.blend(fill))),
             );
             if active && changed {
                 response.scroll_to_me(None);
@@ -1194,8 +1193,7 @@ fn focused_panel(
         statuses,
         None,
         quad_highlight,
-        accent,
-        fill,
+        Some((accent, fill)),
     )
 }
 
@@ -1390,8 +1388,7 @@ fn pins(
                     statuses,
                     None,
                     quad_highlight,
-                    accent,
-                    ui.visuals().panel_fill,
+                    Some((accent, ui.visuals().panel_fill)),
                 );
                 output.selected = interaction.selected.or(output.selected);
                 output.hovered = interaction.hovered.or(output.hovered);
@@ -1479,10 +1476,16 @@ pub fn paint_pin(painter: &egui::Painter, rect: Rect, color: Color32) {
 
 /// Draw the window header breadcrumb; width is bounded even for long pane labels.
 pub fn breadcrumb(ui: &mut egui::Ui, rows: &[Row], max_width: f32) -> Option<Target> {
+    let path: Vec<_> = rows
+        .iter()
+        .filter(|row| row.focused || row.ancestor)
+        .cloned()
+        .collect();
     ui.scope(|ui| {
+        ui.set_max_width(max_width.min(ui.available_width()));
         let accent = ui.visuals().selection.bg_fill;
         let background = ui.painter().add(egui::Shape::Noop);
-        let selected = breadcrumb_path(ui, rows, max_width, None, None, Some(accent), None);
+        let selected = compact_path(ui, &path, &panel_status_groups(rows), None, None, None);
         ui.painter().set(
             background,
             egui::Shape::rect_filled(ui.min_rect(), 4, accent.gamma_multiply(0.15)),
@@ -1742,31 +1745,38 @@ fn compact_path(
     statuses: &HashMap<Target, Vec<&Row>>,
     highlights: Option<&[Range<usize>]>,
     quad_highlight: Option<QuadHighlight>,
-    accent: TabAccent,
-    fill: Color32,
+    style: Option<(TabAccent, Color32)>,
 ) -> Output {
     let [parents @ .., row] = path else {
         return Output::default();
     };
-    let Target::Pane { tab, .. } = row.target else {
-        return Output::default();
-    };
-    let accent_fill = rgb(accent.background);
-    if row.focused {
-        let foreground = rgb(accent.foreground);
-        ui.visuals_mut().override_text_color = Some(foreground);
-        ui.visuals_mut().weak_text_color = Some(foreground);
-    }
-    let parent = match parents.last().map(|row| row.target) {
-        Some(quad @ Target::Quad { .. }) => quad,
-        _ => Target::Tab(tab),
+    let label_background = style.map(|(accent, fill)| {
+        let accent_fill = rgb(accent.background);
+        if row.focused {
+            let foreground = rgb(accent.foreground);
+            ui.visuals_mut().override_text_color = Some(foreground);
+            ui.visuals_mut().weak_text_color = Some(foreground);
+        }
+        LabelBackground {
+            fill: if row.focused { accent_fill } else { fill },
+            accent: accent_fill,
+        }
+    });
+    let parent = match (row.target, parents.last().map(|row| row.target)) {
+        (Target::Pane { .. }, Some(quad @ Target::Quad { .. })) => Some(quad),
+        (Target::Pane { tab, .. }, _) => Some(Target::Tab(tab)),
+        _ => None,
     };
     let max_width = ui.available_width();
     // shortcut: sibling icons get at most half the row, revisit if large groups need overflow navigation.
     let budget = max_width / 2.0 - CRUMB_ICON_GAP;
     let mut remaining = budget;
     let mut buttons = Vec::new();
-    for sibling in statuses.get(&parent).into_iter().flatten() {
+    for sibling in parent
+        .and_then(|parent| statuses.get(&parent))
+        .into_iter()
+        .flatten()
+    {
         if remaining <= CRUMB_ICON_GAP {
             break;
         }
@@ -1811,11 +1821,8 @@ fn compact_path(
         max_width - reserved,
         highlights,
         quad_highlight,
-        None,
-        Some(LabelBackground {
-            fill: if row.focused { accent_fill } else { fill },
-            accent: accent_fill,
-        }),
+        style.is_none().then(|| ui.visuals().selection.bg_fill),
+        label_background,
     );
     if highlights.is_some() && output.hovered.is_some() {
         output.hovered = Some(row.target);
@@ -6423,6 +6430,44 @@ mod tests {
             }
             assert_eq!(search.selected_pane, None);
         }
+    }
+
+    #[test]
+    fn window_breadcrumb_shows_metadata_for_the_focused_panel_and_its_siblings() {
+        let context = egui::Context::default();
+        context.enable_accesskit();
+        let mut rows = navigation_rows().split_off(2);
+        let [quad, focused, sibling, outside] = rows.as_mut_slice() else {
+            unreachable!()
+        };
+        focused.metadata_icons = "+".into();
+        sibling.metadata_icons = "!".into();
+        outside.depth = quad.depth;
+        outside.metadata_icons = "?".into();
+
+        frame(&context, &rows, Vec::new(), true);
+        let (output, _) = frame(&context, &rows, Vec::new(), true);
+        let rendered = |icon| {
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == icon)
+            })
+        };
+        assert!(rendered("+") && rendered("!"));
+        assert!(!rendered("?"));
+
+        let button = node(&output, &format!("Focus sibling {}", description(&rows[2]))).unwrap();
+        let hit = button.bounds().unwrap();
+        let pos = Pos2::new(
+            ((hit.x0 + hit.x1) / 2.0) as f32,
+            ((hit.y0 + hit.y1) / 2.0) as f32,
+        );
+        let path_start = bounds(&output, &rows[0]).left();
+        assert!(hit.x0 >= f64::from(bounds(&output, &rows[1]).right()));
+        assert!(hit.x1 <= f64::from(path_start + 140.0));
+        assert_eq!(
+            click(&context, &rows, pos, true),
+            Some(rows[2].target)
+        );
     }
 
     #[test]

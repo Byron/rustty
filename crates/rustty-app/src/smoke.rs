@@ -6672,6 +6672,49 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
                 .as_bytes(),
         );
     }
+    let rules = app
+        .config_loader
+        .load_with_args(&[
+            "--config-default-files=false".into(),
+            "--outliner-metadata-icon=breadcrumb-check = yes => 🔴".into(),
+        ])
+        .config
+        .outliner_metadata_icons;
+    let previous = std::mem::replace(&mut app.loaded.config.outliner_metadata_icons, rules);
+    let sibling_status = (
+        "sibling-status",
+        Target::Pane {
+            tab: second_tab,
+            pane: second,
+        },
+    );
+    for (report, expected) in [
+        (
+            b"\x1b]1337;SetUserVar=breadcrumb-check=eWVz\x07".as_slice(),
+            true,
+        ),
+        (
+            b"\x1b]1337;SetUserVar=breadcrumb-check\x07".as_slice(),
+            false,
+        ),
+    ] {
+        app.panes[&second].session.terminal()?.feed(report);
+        app.drain(event_loop, second);
+        app.draw(event_loop, &mut host)?;
+        let visible = app.context.viewport_for(host.viewport, |viewport| {
+            viewport.prev_pass.widgets.layers().any(|(_, widgets)| {
+                widgets
+                    .iter()
+                    .any(|widget| widget.id == widget.parent_id.with(sibling_status))
+            })
+        });
+        if app.outliner.is_some() || visible != expected {
+            return Err(
+                "window breadcrumb did not follow sibling metadata with the Outliner closed".into(),
+            );
+        }
+    }
+    app.loaded.config.outliner_metadata_icons = previous;
     for id in [first, second, second_last] {
         app.panes.get_mut(&id).unwrap().agent.apply(
             vt::agent::Event::Begin(vt::agent::Snapshot {
@@ -8090,7 +8133,7 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
             "native_search_focus_checked": native_focus_available,
             "native_minimization_checked": native_focus_available,
             "background": app.background_smoke,
-            "checks": ["outliner-native-window", "outliner-hierarchy", "outliner-working-counts", "outliner-disclosure", "outliner-agent-filter", "outliner-agent-shared-branches", "outliner-command-stationary-hover", "outliner-command-restore-focus-zoom", "outliner-command-click-commits", "outliner-command-release-outside", "outliner-command-official-selection", "outliner-command-focus-transfer", "outliner-command-preserves-pin-edits", "outliner-command-deactivation", "outliner-navigation", "outliner-zoom", "outliner-single-tab-bar", "outliner-narrow-tab-bar", "outliner-tab-hover", "outliner-tab-hover-pins", "outliner-tab-hover-zoom", "outliner-pins", "outliner-pin-drag", "outliner-search", "outliner-search-navigation", "outliner-terminal-input", "outliner-quick-terminal", "outliner-close"],
+            "checks": ["outliner-native-window", "outliner-hierarchy", "outliner-working-counts", "outliner-disclosure", "outliner-agent-filter", "outliner-agent-shared-branches", "outliner-command-stationary-hover", "outliner-command-restore-focus-zoom", "outliner-command-click-commits", "outliner-command-release-outside", "outliner-command-official-selection", "outliner-command-focus-transfer", "outliner-command-preserves-pin-edits", "outliner-command-deactivation", "outliner-navigation", "outliner-zoom", "outliner-single-tab-bar", "outliner-narrow-tab-bar", "window-breadcrumb-metadata", "outliner-tab-hover", "outliner-tab-hover-pins", "outliner-tab-hover-zoom", "outliner-pins", "outliner-pin-drag", "outliner-search", "outliner-search-navigation", "outliner-terminal-input", "outliner-quick-terminal", "outliner-close"],
             "captures": ["outliner.png", "outliner-collapsed.png", "outliner-agents.png", "outliner-command-preview.png", "outliner-tab-hover.png", "outliner-tab-hover-panels.png", "outliner-terminal.png", "outliner-quad.png", "outliner-quad-terminal.png", "outliner-nested.png", "outliner-nested-terminal.png", "outliner-pane.png", "outliner-pane-terminal.png", "outliner-narrow-terminal.png", "outliner-pinned.png", "outliner-pinned-terminal.png", "outliner-search.png", "outliner-search-empty.png", "outliner-search-navigation.png", "outliner-windows.png", "outliner-other-window.png", "outliner-quick.png", "outliner-flat.png"]
         }))?,
     )?;

@@ -3593,10 +3593,10 @@ impl App {
                 })
                 .collect(),
         );
-        self.annotate_outline_rows(&mut rows, true);
+        self.annotate_outline_rows(&mut rows);
         rows
     }
-    fn annotate_outline_rows(&self, rows: &mut [outliner::Row], include_metadata: bool) {
+    fn annotate_outline_rows(&self, rows: &mut [outliner::Row]) {
         outliner::count_working(rows, |id| {
             self.panes.get(&id).is_some_and(Pane::reported_active)
         });
@@ -3609,7 +3609,7 @@ impl App {
                 continue;
             };
             row.agent_state = pane.agent_state(id);
-            if include_metadata && !pane.metadata.is_empty() {
+            if !pane.metadata.is_empty() {
                 row.metadata = Some(pane.metadata.clone());
                 row.metadata_icons = icon_rules
                     .matching(&pane.metadata)
@@ -3993,17 +3993,22 @@ impl App {
         }
         // Snapshots and acknowledgments change owner records without replaying effects.
         let was_registered = pane.has_deck_report();
-        let (metadata_changed, program_changed) =
-            pane.session.terminal().map_or((false, false), |terminal| {
+        let (metadata_changed, metadata_icons_changed, program_changed) = pane
+            .session
+            .terminal()
+            .map_or((false, false, false), |terminal| {
                 let metadata = terminal.pane_metadata();
                 let changed = !Arc::ptr_eq(&pane.metadata, &metadata);
+                let rules = &config.outliner_metadata_icons;
+                let icons_changed =
+                    changed && rules.matching(&pane.metadata).ne(rules.matching(&metadata));
                 pane.metadata = metadata;
                 let program_changed = pane.program.update(
                     pane.metadata.program_status(),
                     self.deck.report_generation + 1,
                     Instant::now(),
                 );
-                (changed, program_changed)
+                (changed, icons_changed, program_changed)
             });
         if program_changed {
             self.deck.report_generation += 1;
@@ -4366,6 +4371,7 @@ impl App {
             // All effects and saved metadata have already been processed above.
             if indicators_changed
                 || metadata_changed && host.popup_open
+                || metadata_icons_changed && tab == window.active_tab
                 || shader_triggered && tab == window.active_tab
                 || self.errors.len() != previous_errors
                 || title_in_ui
@@ -6718,8 +6724,8 @@ impl App {
         let tmuxx_tag = self
             .tmuxx_window(host.id)
             .map(|entry| entry.window_tag(host.id, &self.config().tmuxx_connections));
-        let mut breadcrumb = outliner::breadcrumb(active, &self.directory_labels);
-        self.annotate_outline_rows(&mut breadcrumb, false);
+        let mut breadcrumb_rows = outliner::tab_rows(active, &self.directory_labels, 0, true);
+        self.annotate_outline_rows(&mut breadcrumb_rows);
         if host
             .selection_drag
             .as_ref()
@@ -6918,7 +6924,7 @@ impl App {
                             let crumb_width = (available * 0.4)
                                 .min(420.0)
                                 .min((available - 160.0).max(0.0));
-                            outline_selection = outliner_ui::breadcrumb(ui, &breadcrumb, crumb_width);
+                            outline_selection = outliner_ui::breadcrumb(ui, &breadcrumb_rows, crumb_width);
                             let mut measure = ui.new_child(egui::UiBuilder::new()
                                 .id_salt("tab-strip-size")
                                 .invisible().sizing_pass()
@@ -7046,7 +7052,7 @@ impl App {
                                             if !host.modal_input() || host.popup_open {
                                                 let target = outliner_ui::hover::show(&response, |ui| {
                                                     let mut rows = outliner::tab_rows(tab, &self.directory_labels, 0, selected);
-                                                    self.annotate_outline_rows(&mut rows, true);
+                                                    self.annotate_outline_rows(&mut rows);
                                                     outliner_ui::tab_contents(ui, &rows, &self.workspace.pinned_panes, platform_accent)
                                                 });
                                                 tab_outline_selection = target.or(tab_outline_selection);
@@ -7822,7 +7828,7 @@ impl App {
                     let (selection, bounds) = paint_window_controls_background(
                         root_ui,
                         buttons,
-                        &breadcrumb,
+                        &breadcrumb_rows,
                         (controls_right - buttons.map_or(10.0, |buttons| buttons.right() + 12.0) - 12.0).clamp(0.0, 420.0),
                         rgb(config.background),
                         rgb(config.foreground),

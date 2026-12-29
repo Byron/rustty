@@ -174,8 +174,8 @@ Closing it leaves all terminal windows and panels intact.
 
 The window header shows a breadcrumb beside the window controls, before the tabs
 when multiple tabs are present. It shows the focused quad (if present) and panel
-using the same compact icons and panel names. It omits the tab name and supports
-the same selection rules.
+using the same compact icons and panel names. It omits the tab name and shows
+the same clickable sibling icons as pinned rows, even when the Outliner is closed.
 Tabs scroll horizontally when space is tight; the new-tab button stays accessible.
 
 For a disposable native check with screenshots, run:
