@@ -7444,6 +7444,26 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
     {
         return Err("application deactivation left Outliner preview or Command latched".into());
     }
+    if app.background_smoke {
+        // Late events from either inactive window must not restart preview.
+        set_command(app, true)?;
+        app.window_event(
+            event_loop,
+            utility_key,
+            WindowEvent::ModifiersChanged(app.windows[&key].modifiers),
+        );
+        app.window_event(
+            event_loop,
+            utility_key,
+            pointer_move(pin_point(app, first)?),
+        );
+        app.draw_outliner(event_loop, None)?;
+        if app.outliner_hover_active()
+            || !app.outliner.as_ref().unwrap().modifiers.state().is_empty()
+        {
+            return Err("inactive modifier events reactivated Outliner preview".into());
+        }
+    }
     app.window_event(event_loop, key, WindowEvent::Focused(true));
 
     set_command(app, true)?;

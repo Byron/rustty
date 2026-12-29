@@ -3479,6 +3479,7 @@ impl App {
         if let Some(host) = &mut self.outliner {
             self.consumed_global_keys.extend(host.held_keys.drain());
             host.hovered = None;
+            host.set_modifiers(Modifiers::default());
             host.egui
                 .egui_input_mut()
                 .events
@@ -3809,10 +3810,9 @@ impl App {
                     host.repaint();
                 } else {
                     self.consumed_global_keys.extend(host.held_keys.drain());
-                    host.modifiers = Modifiers::default();
+                    host.set_modifiers(Modifiers::default());
                 }
             }
-            WindowEvent::ModifiersChanged(modifiers) => host.modifiers = *modifiers,
             WindowEvent::Resized(size) => {
                 if let (Some(width), Some(height)) =
                     (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
@@ -9664,7 +9664,8 @@ impl ApplicationHandler<Event> for App {
         if event_loop.exiting() || std::thread::panicking() {
             return;
         }
-        // Resigning key windows synthesize an empty modifier state before focus transfer ends.
+        // Only the key window can drive preview. Background pointer events can
+        // carry stale modifiers, and resigning windows synthesize a release.
         let modifier_source_focused = matches!(event, WindowEvent::ModifiersChanged(_))
             && self
                 .windows
@@ -9690,13 +9691,10 @@ impl ApplicationHandler<Event> for App {
                 })
                 .unwrap_or(false);
         if let WindowEvent::ModifiersChanged(modifiers) = &event
-            && (modifier_source_focused || !modifiers.state().is_empty())
+            && modifier_source_focused
         {
             let hovered = self.outliner.as_mut().and_then(|host| {
-                host.modifiers = *modifiers;
-                if host.window.id() != window {
-                    let _ = host.egui.on_window_event(&host.window, &event);
-                }
+                host.set_modifiers(*modifiers);
                 host.repaint();
                 host.hovered
             });
@@ -9731,7 +9729,9 @@ impl ApplicationHandler<Event> for App {
             .as_ref()
             .is_some_and(|host| host.window.id() == window)
         {
-            self.outliner_window_event(event_loop, event);
+            if !matches!(event, WindowEvent::ModifiersChanged(_)) {
+                self.outliner_window_event(event_loop, event);
+            }
             return;
         }
         let Some(mut host) = self.windows.remove(&window) else {

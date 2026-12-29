@@ -131,6 +131,10 @@ impl Platform {
         drag::register(window, mimes);
     }
 
+    pub fn command_pressed() -> bool {
+        NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Command)
+    }
+
     pub fn option_pressed() -> bool {
         NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Option)
     }

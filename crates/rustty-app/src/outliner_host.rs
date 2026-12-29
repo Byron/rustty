@@ -182,11 +182,7 @@ impl App {
         if !focused {
             self.finish_outliner_hover(false);
             if let Some(host) = &mut self.outliner {
-                host.modifiers = Modifiers::default();
-                host.egui
-                    .egui_input_mut()
-                    .events
-                    .push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+                host.set_modifiers(Modifiers::default());
                 host.repaint();
             }
         }
@@ -355,6 +351,14 @@ impl OutlinerHost {
         })
     }
 
+    pub(super) fn set_modifiers(&mut self, modifiers: Modifiers) {
+        self.modifiers = modifiers;
+        // Keep egui-winit's cached pointer modifiers in sync with preview.
+        let _ = self
+            .egui
+            .on_window_event(&self.window, &WindowEvent::ModifiersChanged(self.modifiers));
+    }
+
     pub fn repaint(&self) {
         if self.visible {
             self.window.request_redraw();
@@ -373,6 +377,17 @@ impl OutlinerHost {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return Ok(outliner_ui::Output::default());
+        }
+        // A nonactivating panel can miss Command-up during a focus transfer.
+        #[cfg(target_os = "macos")]
+        if self.modifiers.state().super_key()
+            && !self.background
+            && !self.window.has_focus()
+            && !Platform::command_pressed()
+        {
+            self.set_modifiers(
+                (self.modifiers.state() - winit::keyboard::ModifiersState::SUPER).into(),
+            );
         }
         let mut input = self.egui.take_egui_input(&self.window);
         input.viewport_id = self.viewport;
