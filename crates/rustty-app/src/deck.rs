@@ -206,7 +206,7 @@ fn in_group(state: State, group: usize) -> bool {
     })
 }
 
-/// OSC progress owns aggregate status without allocating a command tile.
+/// Agent state inferred from OSC progress and its command outcome.
 #[derive(Default)]
 pub struct ProgressReport {
     state: Option<State>,
@@ -621,7 +621,11 @@ impl Report {
             }
         }
     }
-    pub fn view(&self, pane: Id, task_label: &str, _activity: &Activity) -> Option<PaneView> {
+    pub fn state(&self) -> Option<State> {
+        self.status().map(|(state, _)| state)
+    }
+
+    fn status(&self) -> Option<(State, bool)> {
         let snapshot = self.snapshot.as_ref()?;
         let attention = self
             .attention
@@ -635,6 +639,11 @@ impl Report {
         } else {
             snapshot.state
         };
+        Some((state, attention.is_some_and(|entry| entry.unseen)))
+    }
+
+    pub fn view(&self, pane: Id, task_label: &str, _activity: &Activity) -> Option<PaneView> {
+        let (state, unseen) = self.status()?;
         Some(PaneView {
             target: Target {
                 pane,
@@ -643,7 +652,7 @@ impl Report {
             state,
             last_activity: self.last_activity,
             label: task_label.to_owned(),
-            unseen: attention.is_some_and(|entry| entry.unseen),
+            unseen,
             remote: false,
         })
     }
@@ -681,12 +690,13 @@ impl Dashboard {
             self.moving = false;
         }
     }
-    /// `reports` may contain retained panes; membership always comes from the workspace.
+    /// `reports` are tile-backed. Other agents contribute through `states`.
+    /// Membership always comes from the workspace.
     pub fn update(
         &mut self,
         workspace: &mut Workspace,
         reports: &HashMap<Id, PaneView>,
-        progress: &HashMap<Id, State>,
+        states: &HashMap<Id, State>,
         focused: Option<Id>,
     ) -> bool {
         let mut changed = workspace.reconcile_deck_positions();
@@ -732,7 +742,7 @@ impl Dashboard {
         }
         let no_sessions = !live
             .iter()
-            .any(|id| reports.contains_key(id) || progress.contains_key(id));
+            .any(|id| reports.contains_key(id) || states.contains_key(id));
         if self.positions != workspace.deck_positions || self.board.no_sessions != no_sessions {
             self.board.generation += 1;
             self.positions.clone_from(&workspace.deck_positions);
@@ -794,7 +804,7 @@ impl Dashboard {
                         && reports
                             .get(id)
                             .map(|r| r.state)
-                            .or_else(|| progress.get(id).copied())
+                            .or_else(|| states.get(id).copied())
                             .is_some_and(|state| in_group(state, group))
                 })
                 .collect()

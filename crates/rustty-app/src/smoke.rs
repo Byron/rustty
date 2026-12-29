@@ -6727,8 +6727,15 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
             false,
         );
     }
+    app.panes.get_mut(&right).unwrap().progress_report.apply(
+        &vt::Effect::Progress {
+            state: 3,
+            value: None,
+        },
+        false,
+    );
     let now = Instant::now();
-    let previous_activity = [first, right].map(|id| {
+    let previous_activity = [first].map(|id| {
         let activity = &mut app.panes.get_mut(&id).unwrap().activity;
         let previous = *activity;
         activity.title_changed("[ ! ] Action Required");
@@ -7044,7 +7051,7 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
             ] {
                 let visible =
                     widget_bounds(app, egui::Id::new(("outliner-search-result", pane))).is_some();
-                if visible != [first, second, second_last].contains(&pane) {
+                if visible != [first, right, second, second_last].contains(&pane) {
                     return Err("Outliner agent filter hid an agent or retained a non-agent".into());
                 }
             }
@@ -7068,6 +7075,7 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
         return Err("Outliner agent filter changed expansion, pins, or terminal focus".into());
     }
     app.workspace.pinned_panes = saved_pins;
+    app.panes.get_mut(&right).unwrap().progress_report.clear();
     for pane in [sibling, first] {
         app.select_outline_target(Target::Pane {
             tab: first_tab,

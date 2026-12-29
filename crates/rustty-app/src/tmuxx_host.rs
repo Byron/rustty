@@ -1576,7 +1576,7 @@ impl App {
                         pane.exited = true;
                         pane.running = None;
                         pane.agent.clear();
-                        pane.deck_progress.clear();
+                        pane.progress_report.clear();
                         pane.deck_command.clear();
                         pane.exit_message =
                             Some(format!("Exited {status} — press any key to close"));

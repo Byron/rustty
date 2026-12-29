@@ -123,7 +123,7 @@ struct Pane {
     agent: rustty_app::deck::Report,
     program: rustty_app::deck::ProgramReport,
     metadata: Arc<vt::pane_metadata::PaneMetadata>,
-    deck_progress: rustty_app::deck::ProgressReport,
+    progress_report: rustty_app::deck::ProgressReport,
     deck_command: rustty_app::deck::CommandReport,
     session: Session,
     host_state: (bool, bool, vt::query::ColorScheme),
@@ -162,19 +162,20 @@ struct PaneStartup {
 }
 
 impl Pane {
-    fn has_agent(&self) -> bool {
-        !self.exited && self.agent.is_registered() || self.program.state().is_some()
-    }
-
-    fn agent_state(&self, id: Id) -> Option<vt::agent::State> {
-        self.has_agent()
-            .then(|| self.deck_view(id, ""))
-            .flatten()
-            .map(|view| view.state)
+    fn agent_state(&self) -> Option<vt::agent::State> {
+        if self.exited {
+            return self.program.state();
+        }
+        self.agent
+            .state()
+            .or_else(|| self.program.state())
+            .or_else(|| self.progress_report.state())
     }
 
     fn reported_active(&self) -> bool {
-        !self.exited && self.agent.reported_active(&self.program, &self.activity)
+        !self.exited
+            && (self.progress_report.state() == Some(vt::agent::State::Working)
+                || self.agent.reported_active(&self.program, &self.activity))
     }
 
     fn is_active(&self) -> bool {
@@ -212,7 +213,7 @@ impl Pane {
             || !self.exited
                 && (self.agent.is_registered()
                     || self.deck_command.is_registered()
-                    || self.deck_progress.state().is_some())
+                    || self.progress_report.state().is_some())
     }
 
     fn deck_view(&self, id: Id, label: &str) -> Option<rustty_app::deck::PaneView> {
@@ -2618,7 +2619,7 @@ impl App {
                 agent: rustty_app::deck::Report::default(),
                 program,
                 metadata,
-                deck_progress: rustty_app::deck::ProgressReport::default(),
+                progress_report: rustty_app::deck::ProgressReport::default(),
                 deck_command: rustty_app::deck::CommandReport::default(),
                 session,
                 host_state,
@@ -3608,7 +3609,7 @@ impl App {
             let Some(pane) = self.panes.get(&id) else {
                 continue;
             };
-            row.agent_state = pane.agent_state(id);
+            row.agent_state = pane.agent_state();
             if !pane.metadata.is_empty() {
                 row.metadata = Some(pane.metadata.clone());
                 row.metadata_icons = icon_rules
@@ -3921,7 +3922,7 @@ impl App {
         self.deck.dirty = true;
         let previous_tab_label = self.pane_tab_label(id);
         let previously_working = self.panes.get(&id).is_some_and(Pane::reported_active);
-        let previous_agent_state = self.panes.get(&id).and_then(|pane| pane.agent_state(id));
+        let previous_agent_state = self.panes.get(&id).and_then(Pane::agent_state);
         let tmuxx = self.tmuxx_pane(id).is_some();
         let previous_directory = self.panes.get(&id).map(|pane| pane.cwd.clone());
         let live = previous_tab_label.is_some();
@@ -4014,7 +4015,7 @@ impl App {
             self.deck.report_generation += 1;
             if pane.program.state().is_some() {
                 pane.deck_command.suppress();
-                pane.deck_progress.clear();
+                pane.progress_report.clear();
             }
             let registered = pane.has_deck_report();
             if live && registered != was_registered {
@@ -4041,9 +4042,9 @@ impl App {
                     || pane.deck_command.has_agent_report()
                     || matches!(effect, vt::Effect::AgentStatus(vt::agent::Event::Begin(_)))
                 {
-                    pane.deck_progress.clear();
+                    pane.progress_report.clear();
                 } else {
-                    pane.deck_progress.apply(effect, pane.running.is_some());
+                    pane.progress_report.apply(effect, pane.running.is_some());
                 }
                 if matches!(
                     effect,
@@ -4100,7 +4101,7 @@ impl App {
                 {
                     // Retain explicit ownership even when a later clear/prompt removes the record.
                     pane.deck_command.agent_reported();
-                    pane.deck_progress.clear();
+                    pane.progress_report.clear();
                 }
                 SessionEvent::Effect(vt::Effect::Title(title)) => {
                     let title = String::from_utf8_lossy(&title);
@@ -4170,7 +4171,7 @@ impl App {
                         && pane.program.state().is_none()
                         && !pane.deck_command.has_agent_report()
                     {
-                        pane.deck_progress.apply(
+                        pane.progress_report.apply(
                             &vt::Effect::Notification { title, body },
                             pane.running.is_some(),
                         );
@@ -4217,7 +4218,7 @@ impl App {
                 ) => clipboard.push(effect),
                 SessionEvent::OutputClosed => {
                     pane.agent.clear();
-                    pane.deck_progress.clear();
+                    pane.progress_report.clear();
                     pane.deck_command.clear();
                 }
                 SessionEvent::Exited {
@@ -4227,7 +4228,7 @@ impl App {
                 } => {
                     pane.exited = true;
                     pane.agent.clear();
-                    pane.deck_progress.clear();
+                    pane.progress_report.clear();
                     pane.deck_command.clear();
                     pane.running = None;
                     pane.title = format!(
@@ -4261,13 +4262,12 @@ impl App {
         if pane.exited {
             pane.screen_shake = None;
             pane.agent.clear();
-            pane.deck_progress.clear();
+            pane.progress_report.clear();
             pane.deck_command.clear();
             pane.running = None;
             stopped |= pane.activity.clear();
         }
-        let agent_changed =
-            previous_agent_state != self.panes.get(&id).and_then(|pane| pane.agent_state(id));
+        let agent_changed = previous_agent_state != self.panes.get(&id).and_then(Pane::agent_state);
         // Raw titles can be masked by a custom title or another pane.
         let indicators_changed = program_changed
             || agent_changed
@@ -5094,7 +5094,7 @@ impl App {
                         pane.sync_output.deadline = None;
                         pane.search = None;
                         pane.activity.progress_reported(0, None, Instant::now());
-                        pane.deck_progress.clear();
+                        pane.progress_report.clear();
                         pane.deck_command.clear();
                         if pane.title_override.is_none() {
                             pane.title.clear();
@@ -10149,10 +10149,6 @@ impl ApplicationHandler<Event> for App {
             self.add_window(false);
             self.reconcile(event_loop);
         }
-        for pane in self.panes.values_mut() {
-            self.deck.dirty |= pane.deck_progress.deadline().is_some_and(|at| at <= now);
-            pane.deck_progress.expire(now);
-        }
         #[cfg(target_os = "windows")]
         if let Some(platform) = &self.platform {
             platform.tick();
@@ -10209,19 +10205,23 @@ impl ApplicationHandler<Event> for App {
             .panes
             .iter_mut()
             .filter_map(|(&id, pane)| {
-                pane.activity
-                    .deadline()
-                    .filter(|&deadline| deadline <= now)
-                    .map(|_| {
-                        let previously_working = pane.reported_active();
-                        let stopped = pane.activity.expire(now);
-                        (id, stopped, previously_working != pane.reported_active())
-                    })
+                let due = [pane.activity.deadline(), pane.progress_report.deadline()]
+                    .into_iter()
+                    .flatten()
+                    .any(|deadline| deadline <= now);
+                due.then(|| {
+                    let previous = (pane.agent_state(), pane.reported_active());
+                    pane.progress_report.expire(now);
+                    let stopped = pane.activity.expire(now);
+                    let indicators_changed =
+                        previous != (pane.agent_state(), pane.reported_active());
+                    (id, stopped, indicators_changed)
+                })
             })
             .collect::<Vec<_>>();
-        for (id, stopped, working_changed) in expired {
+        for (id, stopped, indicators_changed) in expired {
             self.deck.dirty = true;
-            if working_changed {
+            if indicators_changed {
                 self.repaint_outliner();
             }
             if stopped {
@@ -10258,7 +10258,7 @@ impl ApplicationHandler<Event> for App {
                 pane.activity
                     .deadline()
                     .into_iter()
-                    .chain(pane.deck_progress.deadline())
+                    .chain(pane.progress_report.deadline())
                     .chain(pane.sync_output.deadline)
             }))
             .chain((!self.closing.is_empty()).then_some(now + Duration::from_millis(20)))

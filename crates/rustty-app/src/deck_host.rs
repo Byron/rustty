@@ -285,11 +285,11 @@ impl App {
         if let Some(id) = focused
             && let Some(pane) = self.panes.get_mut(&id)
         {
-            let previous = pane.agent_state(id);
+            let previous = pane.agent_state();
             pane.agent.acknowledge();
-            pane.deck_progress.acknowledge();
+            pane.progress_report.acknowledge();
             pane.deck_command.acknowledge();
-            if previous != pane.agent_state(id) {
+            if previous != pane.agent_state() {
                 self.repaint_pane(id, true);
                 self.repaint_outliner();
                 if let Some(host) = host {
@@ -297,6 +297,7 @@ impl App {
                 }
             }
         }
+        let mut states = HashMap::new();
         let reports = self
             .workspace
             .windows
@@ -305,23 +306,22 @@ impl App {
             .flat_map(|tab| tab.pane_ids())
             .filter_map(|id| {
                 let pane = self.panes.get(&id).filter(|pane| pane.has_deck_report())?;
-                let label = task_label(&pane.title, &pane.cwd);
-                pane.deck_view(id, &label).map(|mut view| {
+                if let Some(mut view) = pane.deck_view(id, "") {
+                    view.label = task_label(&pane.title, &pane.cwd);
                     view.remote = self.tmuxx_pane(id).is_some();
-                    (id, view)
-                })
+                    Some((id, view))
+                } else {
+                    if let Some(state) = pane.agent_state() {
+                        states.insert(id, state);
+                    }
+                    None
+                }
             })
-            .collect();
-        let progress = self
-            .panes
-            .iter()
-            .filter(|(_, pane)| !pane.exited)
-            .filter_map(|(&id, pane)| pane.deck_progress.state().map(|state| (id, state)))
             .collect();
         if self
             .deck
             .dashboard
-            .update(&mut self.workspace, &reports, &progress, focused)
+            .update(&mut self.workspace, &reports, &states, focused)
         {
             self.changed();
         }
@@ -380,7 +380,7 @@ impl App {
         self.active = Some(id);
         if let Some(state) = self.panes.get_mut(&pane) {
             state.agent.acknowledge();
-            state.deck_progress.acknowledge();
+            state.progress_report.acknowledge();
             state.deck_command.acknowledge();
         }
         // Detached hosts are restored before their caller synchronizes session focus.
@@ -1001,14 +1001,14 @@ pub(super) fn check_native_deck(app: &mut App, event_loop: &ActiveEventLoop) -> 
         ],
         input_before
     );
-    // Progress-only panes use aggregate reveal without registering an agent tile.
+    // Progress-only panes share agent state across Outliner, tab counts, and Deck controls.
     use rustty::vt::Effect;
     for pane in app.panes.values_mut() {
         pane.agent.clear();
-        pane.deck_progress.clear();
+        pane.progress_report.clear();
     }
     let positions = app.workspace.deck_positions.clone();
-    app.panes.get_mut(&second).unwrap().deck_progress.apply(
+    app.panes.get_mut(&second).unwrap().progress_report.apply(
         &Effect::Progress {
             state: 3,
             value: None,
@@ -1019,6 +1019,14 @@ pub(super) fn check_native_deck(app: &mut App, event_loop: &ActiveEventLoop) -> 
     app.sync_deck();
     assert!(!app.deck.dashboard.board.no_sessions);
     assert_eq!(app.deck.dashboard.board.counts, [0, 1, 0, 0]);
+    let progress_row = |app: &App| {
+        app.outline_rows()
+            .into_iter()
+            .find(|row| matches!(row.target, outliner::Target::Pane { pane, .. } if pane == second))
+            .unwrap()
+    };
+    assert_eq!(progress_row(app).agent_state, Some(State::Working));
+    assert_eq!(progress_row(app).working, 1);
     assert!(
         app.deck
             .dashboard
@@ -1030,9 +1038,11 @@ pub(super) fn check_native_deck(app: &mut App, event_loop: &ActiveEventLoop) -> 
     assert!(app.deck_command(StreamDeckAction::Working));
     assert_eq!(app.focused(app.active.unwrap()), Some(second));
     app.reveal_pane(first);
-    let report = &mut app.panes.get_mut(&second).unwrap().deck_progress;
+    let report = &mut app.panes.get_mut(&second).unwrap().progress_report;
     report.expire(report.deadline().unwrap());
     app.sync_deck();
+    assert_eq!(progress_row(app).agent_state, None);
+    assert_eq!(progress_row(app).working, 0);
     assert_eq!(app.deck.dashboard.board.counts, [0; 4]);
     assert!(app.deck.dashboard.board.no_sessions);
     assert!(app.deck.dashboard.cycle(0, Some(first)).is_none());
@@ -1041,15 +1051,15 @@ pub(super) fn check_native_deck(app: &mut App, event_loop: &ActiveEventLoop) -> 
     app.panes
         .get_mut(&second)
         .unwrap()
-        .deck_progress
+        .progress_report
         .apply(&Effect::CommandEnd { exit_code: Some(1) }, true);
     app.sync_deck();
     assert_eq!(app.deck.dashboard.board.counts, [0; 4]);
     assert!(app.deck_command(StreamDeckAction::NeedsInput));
     assert_eq!(app.focused(app.active.unwrap()), Some(first));
-    assert_eq!(app.panes[&second].deck_progress.state(), None);
+    assert_eq!(app.panes[&second].progress_report.state(), None);
     app.reveal_pane(first);
-    let report = &mut app.panes.get_mut(&second).unwrap().deck_progress;
+    let report = &mut app.panes.get_mut(&second).unwrap().progress_report;
     report.apply(
         &Effect::Progress {
             state: 1,
@@ -1060,9 +1070,11 @@ pub(super) fn check_native_deck(app: &mut App, event_loop: &ActiveEventLoop) -> 
     report.apply(&Effect::CommandEnd { exit_code: Some(0) }, true);
     app.sync_deck();
     assert_eq!(app.deck.dashboard.board.counts, [0, 0, 1, 0]);
+    assert_eq!(progress_row(app).agent_state, Some(State::Done));
+    assert_eq!(progress_row(app).working, 0);
     assert!(app.deck_command(StreamDeckAction::Done));
     assert_eq!(app.focused(app.active.unwrap()), Some(second));
-    assert_eq!(app.panes[&second].deck_progress.state(), None);
+    assert_eq!(progress_row(app).agent_state, None);
     assert_eq!(app.workspace.deck_positions, positions);
     assert_eq!(app.panes[&second].input_bytes, input_before[1]);
 
@@ -1300,7 +1312,7 @@ printf '\033]133;D;0\007'; exec sleep 120"#
             app.drain(event_loop, second);
             app.sync_deck();
             let state = tile(app).state;
-            if app.panes[&second].has_agent() {
+            if app.panes[&second].agent.is_registered() {
                 assert!(app.outline_rows().iter().any(|row| {
                     matches!(row.target, outliner::Target::Pane { pane, .. } if pane == second)
                         && row.agent_state == state
@@ -1336,9 +1348,9 @@ printf '\033]133;D;0\007'; exec sleep 120"#
         loop {
             app.drain(event_loop, second);
             app.sync_deck();
-            saw_progress |= app.panes[&second].deck_progress.state() == Some(State::Working);
+            saw_progress |= app.panes[&second].progress_report.state() == Some(State::Working);
             assert!(!app.panes[&second].deck_command.is_registered());
-            if app.panes[&second].deck_progress.state() == Some(State::Done) {
+            if app.panes[&second].progress_report.state() == Some(State::Done) {
                 saw_result = true;
                 assert_eq!(app.deck.dashboard.board.counts, [0, 0, 1, 0]);
                 assert!(app.deck_command(StreamDeckAction::Done));
@@ -1593,7 +1605,7 @@ exec sleep 120"#.into(),
     let target = app.panes[&pane].deck_view(pane, "build").unwrap().target;
     assert!(app.live_deck_target(target));
     assert_eq!(app.panes[&pane].program.state(), Some(State::Done));
-    assert_eq!(app.panes[&pane].agent_state(pane), Some(State::Done));
+    assert_eq!(app.panes[&pane].agent_state(), Some(State::Done));
     assert!(app.panes[&pane].has_unseen());
     app.panes[&pane].session.terminal()?.program_status_seen();
     app.drain(event_loop, pane);
@@ -1601,7 +1613,7 @@ exec sleep 120"#.into(),
     assert!(!app.panes[&pane].has_deck_report());
     assert!(!app.live_deck_target(target));
     assert!(app.panes[&pane].program_tooltip().is_none());
-    assert!(app.panes[&pane].agent_state(pane).is_none());
+    assert!(app.panes[&pane].agent_state().is_none());
     app.panes.get_mut(&pane).unwrap().exited = false;
     if let Some(directory) = std::env::var_os("RUSTTY_SMOKE_DIR").map(PathBuf::from) {
         std::fs::write(

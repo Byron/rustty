@@ -67,7 +67,9 @@ are saved with the workspace, and closing a panel removes its pin.
 With the Outliner focused, press `/` to open a search field at the bottom.
 Search ignores case and permits gaps between letters. Matched characters in panel
 names are highlighted. The funnel button filters for panels with agents and
-combines with text search.
+combines with text search. Panels reporting OSC 9;4 progress appear in this
+filter with their current work state. Completed entries clear when visited,
+and stale progress expires after 15 seconds.
 
 With a filter active, matching panels share window, tab, and quad rows where
 they have common ancestors. Use the disclosure buttons to collapse or expand
