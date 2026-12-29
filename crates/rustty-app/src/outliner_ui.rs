@@ -1105,7 +1105,8 @@ fn search_results(
             let interaction = compact_path(
                 &mut child,
                 breadcrumb,
-                if row.depth > 0 {
+                // Only omit sibling buttons when the parent has its own tree row.
+                if row.depth > 0 && breadcrumb.len() == 1 {
                     &no_statuses
                 } else {
                     statuses
@@ -6336,6 +6337,8 @@ mod tests {
                 target: Target::Pane { tab: 1, pane: 6 },
                 depth: 2,
                 label: "Outside the quad".into(),
+                // A second match puts the compact quad under a shared tab.
+                agent_state: Some(AgentState::Working),
                 ..panels[1].clone()
             };
             rows.extend_from_slice(&panels);
