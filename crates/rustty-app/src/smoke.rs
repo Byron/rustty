@@ -1755,12 +1755,35 @@ fn check_quad_peek_numbers(
             )
             .into());
         }
-        capture_window(
+        let agent = std::mem::take(&mut app.panes.get_mut(&nested).unwrap().agent);
+        app.panes.get_mut(&nested).unwrap().agent.apply(
+            vt::agent::Event::Begin(vt::agent::Snapshot {
+                state: AgentState::Working,
+                label: None,
+                thread_id: None,
+                turn_id: None,
+            }),
+            1,
+            false,
+        );
+        let sibling = original.root.node(outer).unwrap().panes()[1];
+        let progress = std::mem::take(&mut app.panes.get_mut(&sibling).unwrap().progress_report);
+        app.panes.get_mut(&sibling).unwrap().progress_report.apply(
+            &vt::Effect::Progress {
+                state: 4,
+                value: None,
+            },
+            false,
+        );
+        let capture = capture_window(
             app,
             event_loop,
             host,
             &directory.join("quad-peek-numbers.png"),
-        )?;
+        );
+        app.panes.get_mut(&nested).unwrap().agent = agent;
+        app.panes.get_mut(&sibling).unwrap().progress_report = progress;
+        capture?;
         let mut badges = positions.lock().unwrap().clone();
         badges.sort_by_key(|(number, _)| *number);
         if badges.iter().map(|(number, _)| *number).collect::<Vec<_>>() != [1, 2, 3, 4, 5] {

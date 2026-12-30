@@ -2204,7 +2204,7 @@ fn paint_working(painter: &egui::Painter, mut rect: Rect, working: usize, color:
     rect
 }
 
-fn agent_state_label(state: AgentState) -> &'static str {
+pub fn agent_state_label(state: AgentState) -> &'static str {
     match state {
         AgentState::Idle => "Idle",
         AgentState::Working => "Working",

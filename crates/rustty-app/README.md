@@ -472,10 +472,11 @@ imports, and follow surviving subtrees when panels close. They are unavailable i
 server-owned tmuxx tabs.
 
 Quad Peek shows numbered keycaps at the top-left of the first nine quads and
-quad roots, ordered top-to-bottom then left-to-right. Roots have a double outline;
-labels sharing a corner are offset so both remain readable. While holding the
-Peek chord, press **1–9** (or the numeric keypad) to select that target, then
-release the chord to enter it. Arrow and click navigation remains available.
+quad roots, ordered top-to-bottom then left-to-right. Each keycap shows one icon
+per distinct non-idle agent or progress state in its quad. Roots have a double
+outline, and labels sharing a corner are offset so both remain readable. While
+holding the Peek chord, press **1–9** (or the numeric keypad) to select that
+target, then release the chord to enter it. Arrow and click navigation remains available.
 The chord also starts Peek from an unzoomed view. Releasing it without a number,
 arrow, or click selection preserves the starting zoom, returning to the original
 quad or panel when Peek started zoomed. Losing native window focus cancels an
@@ -647,11 +648,12 @@ otherwise, a leading activity spinner or progress report indicates work, excludi
 waiting-for-input titles. The outliner shows the same counts on panels and sums
 them through every quad, tab, and window row, including collapsed branches. Zero
 counts are hidden. Programs reporting Kitty OSC 7501 status also appear in these
-counts and on Stream Deck. Waiting, failed, and completed programs mark their
-tabs and outliner rows for attention; hovering a panel label or outliner row
-(including the tab hover view) shows the reported application, title, message,
-and progress. Reported
-percentages use the existing progress bar. Explicit OSC 777 agent reports take
+counts and on Stream Deck. Panel labels show the same status icon as the Outliner
+for agents and progress-reporting jobs. Waiting, failed, and completed programs
+mark their tabs and outliner rows for attention. Hovering a panel label or
+outliner row (including the tab hover view) shows the reported application,
+title, message, and progress. Reported percentages use the existing progress
+bar. Explicit OSC 777 agent reports take
 precedence. Native tmuxx attachment and reconnect restore the owner's current
 status. Completed/failed results remain visible in retained exited panes until
 focus or accepted keyboard input acknowledges them; mouse motion and paste do

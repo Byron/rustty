@@ -42,11 +42,11 @@ use rustty::{
     app_paths,
     config::{self, Action, Config, Direction, LoadedConfig},
     session::{Input as SessionInput, Session, SessionEvent, SessionOptions},
-    vt,
+    vt::{self, agent::State as AgentState},
 };
 use rustty_app::{
     accessibility::TerminalText,
-    hints, input, outliner, outliner_ui,
+    deck, hints, input, outliner, outliner_ui,
     platform::{DragResult, Platform, PlatformEvent},
     presentation::{
         Activity, CompletionFlash, DirectoryLabel, FocusHint, Progress, TabAccent, common_label,
@@ -162,7 +162,7 @@ struct PaneStartup {
 }
 
 impl Pane {
-    fn agent_state(&self) -> Option<vt::agent::State> {
+    fn agent_state(&self) -> Option<AgentState> {
         if self.exited {
             return self.program.state();
         }
@@ -1163,7 +1163,10 @@ struct PeekBadge {
     pane: Id,
     bounds: egui::Rect,
     rect: egui::Rect,
+    states: Vec<AgentState>,
 }
+
+const PEEK_STATE_WIDTH_RATIO: f32 = 0.65;
 
 fn peek_badges(
     tab: &Tab,
@@ -1171,6 +1174,7 @@ fn peek_badges(
     content: Rect,
     minimum: [f32; 2],
     obstacles: &[egui::Rect],
+    agent_state: impl Fn(Id) -> Option<AgentState>,
 ) -> Vec<PeekBadge> {
     let mut badges: Vec<_> = tab
         .peek_targets(content, minimum)
@@ -1185,12 +1189,22 @@ fn peek_badges(
             if !bounds.is_positive() {
                 return None;
             }
+            let mut states = Vec::new();
+            for pane in node.panes() {
+                if let Some(state) = agent_state(pane)
+                    && state != AgentState::Idle
+                    && !states.contains(&state)
+                {
+                    states.push(state);
+                }
+            }
             Some(PeekBadge {
                 number: index + 1,
                 root: target.root,
                 pane: first.id,
                 bounds,
                 rect: egui::Rect::NOTHING,
+                states,
             })
         })
         .collect();
@@ -1201,7 +1215,9 @@ fn peek_badges(
             .min(badge.bounds.width() / 4.0)
             .min(badge.bounds.height() / 4.0);
         let bounds = badge.bounds.shrink(margin);
-        let mut size = 28.0_f32.min(bounds.width()).min(bounds.height());
+        let aspect = 1.0 + badge.states.len() as f32 * PEEK_STATE_WIDTH_RATIO;
+        let mut size = 28.0_f32.min(bounds.width() / aspect).min(bounds.height());
+        let size_at = |height| Vec2::new(height * aspect, height);
         let mut xs = vec![bounds.left()];
         let mut ys = vec![bounds.top()];
         for rect in &occupied {
@@ -1213,9 +1229,8 @@ fn peek_badges(
         let place = |size| {
             ys.iter()
                 .flat_map(|&y| {
-                    xs.iter().map(move |&x| {
-                        egui::Rect::from_min_size(Pos2::new(x, y), Vec2::splat(size))
-                    })
+                    xs.iter()
+                        .map(move |&x| egui::Rect::from_min_size(Pos2::new(x, y), size_at(size)))
                 })
                 .filter(|rect| {
                     bounds.contains_rect(*rect)
@@ -1236,7 +1251,7 @@ fn peek_badges(
                 break rect;
             }
             if size <= 1.0 {
-                break egui::Rect::from_min_size(bounds.min, Vec2::splat(size));
+                break egui::Rect::from_min_size(bounds.min, size_at(size));
             }
             size = (size - 2.0).max(1.0);
         };
@@ -1268,20 +1283,21 @@ fn paint_peek_badge(
         Color32::WHITE
     };
     let painter = ui.painter();
+    let number = egui::Rect::from_min_size(badge.rect.min, Vec2::splat(badge.rect.height()));
     painter.rect_filled(
         badge.rect.translate(Vec2::new(0.0, 2.0)),
         4.0,
         Color32::from_black_alpha(180),
     );
-    painter.rect_filled(
-        badge.rect,
-        4.0,
-        if selected {
-            color
-        } else {
-            Color32::from_gray(24)
-        },
-    );
+    let background = if selected && badge.states.is_empty() {
+        color
+    } else {
+        Color32::from_gray(24)
+    };
+    painter.rect_filled(badge.rect, 4.0, background);
+    if selected && !badge.states.is_empty() {
+        painter.rect_filled(number, 4.0, color);
+    }
     painter.rect_stroke(
         badge.rect,
         4.0,
@@ -1297,27 +1313,38 @@ fn paint_peek_badge(
         );
     }
     painter.text(
-        badge.rect.center(),
+        number.center(),
         egui::Align2::CENTER_CENTER,
         badge.number.to_string(),
-        egui::FontId::monospace(badge.rect.height() * 0.65),
+        egui::FontId::monospace(number.height() * 0.65),
         text,
     );
+    let size = number.height() * PEEK_STATE_WIDTH_RATIO;
+    for (index, &state) in badge.states.iter().enumerate() {
+        let center =
+            number.center() + Vec2::new((number.width() + size) / 2.0 + index as f32 * size, 0.0);
+        deck::paint_state(
+            painter,
+            egui::Rect::from_center_size(center, Vec2::splat(size)),
+            state,
+        );
+    }
     ui.interact(
         badge.rect,
         egui::Id::new(("peek-number", badge.root)),
         Sense::hover(),
     )
     .widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Label,
-            true,
-            format!(
-                "{} shortcut {}",
-                if root { "Quad root" } else { "Quad" },
-                badge.number
-            ),
-        )
+        let mut label = format!(
+            "{} shortcut {}",
+            if root { "Quad root" } else { "Quad" },
+            badge.number
+        );
+        for &state in &badge.states {
+            label.push_str(" · ");
+            label.push_str(outliner_ui::agent_state_label(state));
+        }
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label)
     });
 }
 
@@ -1328,6 +1355,7 @@ struct DirectoryBadge {
     shared: bool,
     active: bool,
     attention: bool,
+    agent: Option<(Id, AgentState)>,
     pinned: bool,
     quad_root: Option<Id>,
     flash: f32,
@@ -1353,7 +1381,9 @@ impl DirectoryBadge {
             .focused
             .then_some(outliner_ui::LabelBackground { fill, accent });
         let scale = if self.shared { 1.0 } else { 0.7 };
-        let icon_width = 20.0 * (u8::from(self.pinned) + u8::from(self.quad_root.is_some())) as f32;
+        let leading_width =
+            20.0 * (u8::from(self.pinned) + u8::from(self.quad_root.is_some())) as f32;
+        let icon_width = leading_width + if self.agent.is_some() { 20.0 } else { 0.0 };
         let large_padding = Vec2::new(16.0, 10.0) * scale;
         let layout = |large| {
             let size = if large { 22.0 * scale } else { 12.0 };
@@ -1448,6 +1478,22 @@ impl DirectoryBadge {
                 egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "Explicit quad root")
             });
             response.on_hover_text("Explicit quad root");
+        }
+        if let Some((pane, state)) = self.agent {
+            let center = Pos2::new(
+                bounds.left() + padding.x + leading_width + 8.0,
+                bounds.center().y,
+            );
+            let rect = egui::Rect::from_center_size(center, Vec2::splat(16.0));
+            deck::paint_state(&painter, rect, state);
+            let response = ui.interact(
+                rect.intersect(self.bounds),
+                ui.id().with(("panel-agent", pane)),
+                Sense::hover(),
+            );
+            let name = outliner_ui::agent_state_label(state);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, name));
+            response.on_hover_text(name);
         }
         painter.galley(
             bounds.min + padding + Vec2::new(icon_width, 0.0),
@@ -7727,6 +7773,11 @@ impl App {
                                 let visible = !label.focused || peek.is_some();
                                 shared_labels.extend(members.iter().copied().filter(|pane| label.suppresses_panel_name(*pane == focused, peek.is_some())));
                                 if !visible { return; }
+                                let agent = if let [pane] = members.as_slice() {
+                                    self.panes.get(pane).and_then(Pane::agent_state).map(|state| (*pane, state))
+                                } else {
+                                    None
+                                };
                                 let badge = DirectoryBadge {
                                     label,
                                     bounds,
@@ -7735,6 +7786,7 @@ impl App {
                                     pinned: false,
                                     quad_root: (members.len() == 1 && active.quad_roots.contains(&id)).then_some(id),
                                     attention,
+                                    agent,
                                     accent: panel_accent,
                                     active: members.iter().any(|id| {
                                         self.panes
@@ -7782,6 +7834,7 @@ impl App {
                                     accent: panel_accent,
                                     active: pane.is_active(),
                                     attention: pane.has_unseen(),
+                                    agent: pane.agent_state().map(|state| (id, state)),
                                 }
                                 .paint(ui);
                                 label_bounds.push(badge);
@@ -7903,7 +7956,10 @@ impl App {
             {
                 peek_obstacles.extend(host.search_rects.values().copied());
                 let selected = peek.selected_quad.or_else(|| active.root.quadrant(peek.target));
-                for badge in peek_badges(active, &zoom_panes, host.content, self.split_minimum(host), &peek_obstacles) {
+                let badges = peek_badges(active, &zoom_panes, host.content, self.split_minimum(host), &peek_obstacles, |id| {
+                    self.panes.get(&id).and_then(Pane::agent_state)
+                });
+                for badge in badges {
                     zoom_chrome(root_ui, &zoom_panes, badge.pane, badge.bounds, rgb(config.background), |ui| {
                         if selected == Some(badge.root) && selected != active.root.quadrant(peek.target) {
                             paint_pane_frame(ui.painter(), badge.bounds, accent);
@@ -11732,6 +11788,7 @@ mod tests {
                                             shared: false,
                                             active: false,
                                             attention: false,
+                                            agent: None,
                                             pinned: false,
                                             quad_root: None,
                                             flash: 0.0,
@@ -11939,6 +11996,7 @@ mod tests {
                             shared: false,
                             active: false,
                             attention: false,
+                            agent: None,
                             pinned: false,
                             quad_root: None,
                             flash: 0.0,
@@ -12921,8 +12979,13 @@ mod tests {
         tab.root.split(1, 3, 11, Direction::Down);
         tab.root.split(2, 4, 12, Direction::Down);
         tab.root.split(1, 5, 13, Direction::Right);
+        tab.root.split(5, 6, 14, Direction::Down);
         tab.quad_roots.insert(1);
-        for (width, height) in [(800.0, 600.0), (48.0, 44.0)] {
+        for (width, height, with_status) in [
+            (800.0, 600.0, true),
+            (48.0, 44.0, false),
+            (48.0, 44.0, true),
+        ] {
             let content = Rect {
                 x: 0.0,
                 y: 0.0,
@@ -12960,7 +13023,28 @@ mod tests {
             } else {
                 Vec::new()
             };
-            let badges = peek_badges(&tab, &panes, content, minimum, &obstacles);
+            let badges = peek_badges(&tab, &panes, content, minimum, &obstacles, |pane| {
+                with_status.then(|| match pane {
+                    1 | 5 => AgentState::Working,
+                    3 => AgentState::Idle,
+                    6 => AgentState::Error,
+                    _ => AgentState::Paused,
+                })
+            });
+            if with_status {
+                let states = |root| {
+                    badges
+                        .iter()
+                        .find(|badge| badge.root == root)
+                        .unwrap()
+                        .states
+                        .as_slice()
+                };
+                assert_eq!(states(1), [AgentState::Working]);
+                assert_eq!(states(13), [AgentState::Working, AgentState::Error]);
+                assert!(states(3).is_empty());
+                assert_eq!(states(2), [AgentState::Paused]);
+            }
             assert_eq!(badges.len(), 5);
             for (index, (badge, target)) in badges
                 .iter()
@@ -12969,6 +13053,8 @@ mod tests {
             {
                 assert_eq!((badge.number, badge.root), (index + 1, target.root));
                 assert!(badge.bounds.contains_rect(badge.rect));
+                let aspect = 1.0 + badge.states.len() as f32 * PEEK_STATE_WIDTH_RATIO;
+                assert!((badge.rect.width() - badge.rect.height() * aspect).abs() < 0.01);
                 assert!(obstacles.iter().all(|rect| !rect.intersects(badge.rect)));
                 assert!(
                     badges[..index]
@@ -13108,6 +13194,7 @@ mod tests {
                             shared: false,
                             active: false,
                             attention: false,
+                            agent: None,
                             pinned: false,
                             quad_root: None,
                             flash: 0.0,
@@ -14100,6 +14187,7 @@ mod tests {
                         shared: false,
                         active: true,
                         attention: true,
+                        agent: None,
                         pinned,
                         quad_root,
                         flash: 0.0,
@@ -14214,6 +14302,7 @@ mod tests {
                             bounds,
                             active: false,
                             attention: true,
+                            agent: Some((1, AgentState::Working)),
                             pinned: false,
                             quad_root,
                             flash: 0.0,
@@ -14231,7 +14320,7 @@ mod tests {
                         _ => None,
                     })
                     .unwrap();
-                let icon_offset = Vec2::new(if quad_root.is_some() { 10.0 } else { 0.0 }, 0.0);
+                let icon_offset = Vec2::new(if quad_root.is_some() { 20.0 } else { 10.0 }, 0.0);
                 assert!(
                     (text.pos + text.galley.size() / 2.0 - bounds.center() - icon_offset).length()
                         < 1.0
@@ -14279,6 +14368,13 @@ mod tests {
                     })
                     .unwrap();
                 assert_eq!(badge.rect.center(), bounds.center());
+                let [r, g, b] = deck::state_color(Some(AgentState::Working));
+                let color = Color32::from_rgb(r, g, b);
+                assert!(output.shapes.iter().any(|shape| matches!(
+                    &shape.shape,
+                    egui::Shape::Circle(circle) if circle.fill == color
+                        && badge.rect.contains(circle.center) && circle.center.x < text.pos.x
+                )));
                 assert_eq!(
                     badge.fill,
                     if selected && window_focused {
@@ -14317,6 +14413,7 @@ mod tests {
                         shared: true,
                         active: false,
                         attention: false,
+                        agent: None,
                         pinned: false,
                         quad_root: None,
                         flash: 0.0,
