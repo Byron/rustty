@@ -17,11 +17,12 @@ pub(super) struct OutlinerHost {
     pub check_hover_focus: bool,
     keep_open: bool,
     hover_target: Option<outliner::Target>,
-    preview: Option<HoverPreview>,
     background: bool,
 }
 
-struct HoverPreview {
+pub(super) struct PanelPreview {
+    pub owner: Option<Id>,
+    pub target: outliner::Target,
     active: Option<Id>,
     windows: BTreeMap<Id, PreviewWindow>,
 }
@@ -30,6 +31,7 @@ struct PreviewWindow {
     active_tab: Id,
     quick_visible: Option<bool>,
     minimized: bool,
+    pane: Id,
     tabs: BTreeMap<Id, PreviewTab>,
 }
 
@@ -76,8 +78,18 @@ impl PreviewTab {
     }
 }
 
-impl HoverPreview {
-    fn capture(&mut self, app: &App, id: Id, target: Option<outliner::Target>) {
+impl PanelPreview {
+    pub(super) fn input_focus(&self, window: Id) -> Option<Id> {
+        self.windows.get(&window).map(|saved| saved.pane)
+    }
+
+    fn capture(
+        &mut self,
+        app: &App,
+        id: Id,
+        target: Option<outliner::Target>,
+        detached: Option<&Host>,
+    ) {
         let Some(window) = app.index(id).map(|index| &app.workspace.windows[index]) else {
             return;
         };
@@ -85,11 +97,14 @@ impl HoverPreview {
             return;
         };
         let saved = self.windows.entry(id).or_insert_with(|| {
-            let host = app.windows.values().find(|host| host.id == id);
+            let host = detached
+                .filter(|host| host.id == id)
+                .or_else(|| app.windows.values().find(|host| host.id == id));
             PreviewWindow {
                 active_tab: active.id,
                 quick_visible: window.quick.then(|| host.is_some_and(|host| host.visible)),
                 minimized: host.is_some_and(|host| host.window.is_minimized() == Some(true)),
+                pane: active.focused,
                 tabs: BTreeMap::new(),
             }
         });
@@ -136,24 +151,31 @@ impl HoverPreview {
 }
 
 impl App {
+    pub(super) fn input_focus(&self, window: Id) -> Option<Id> {
+        self.panel_preview
+            .as_ref()
+            .filter(|preview| preview.owner.is_some())
+            .and_then(|preview| preview.input_focus(window))
+            .or_else(|| self.focused(window))
+    }
+
     pub(super) fn commit_outliner_hover(&mut self) -> bool {
-        self.outliner
-            .as_mut()
-            .is_some_and(|host| host.preview.take().is_some())
+        if self.outliner_hover_active() {
+            self.panel_preview = None;
+            true
+        } else {
+            false
+        }
     }
 
     pub(super) fn outliner_hover_active(&self) -> bool {
-        self.outliner
+        self.panel_preview
             .as_ref()
-            .is_some_and(|host| host.preview.is_some())
+            .is_some_and(|preview| preview.owner.is_none())
     }
 
-    pub(super) fn saved_outliner_navigation(&self, workspace: &mut Workspace) {
-        if let Some(preview) = self
-            .outliner
-            .as_ref()
-            .and_then(|host| host.preview.as_ref())
-        {
+    pub(super) fn saved_panel_navigation(&self, workspace: &mut Workspace) {
+        if let Some(preview) = &self.panel_preview {
             preview.restore_navigation(workspace);
         }
     }
@@ -193,46 +215,77 @@ impl App {
         hovered: Option<outliner::Target>,
         command: bool,
     ) {
-        let Some(mut host) = self.outliner.take() else {
+        let Some(host) = &mut self.outliner else {
             return;
         };
         host.hovered = hovered;
         if !command {
-            self.outliner = Some(host);
             self.finish_outliner_hover(true);
             return;
         }
         if !host.visible || hovered == host.hover_target {
-            self.outliner = Some(host);
             return;
         }
         host.hover_target = hovered;
         if let Some(target) = hovered
-            && let Some(id) = outliner::target_window(&self.workspace, target)
-            && self.windows.values().any(|host| host.id == id)
+            && self
+                .panel_preview
+                .as_ref()
+                .is_none_or(|preview| preview.owner.is_none())
         {
-            let preview = host.preview.get_or_insert_with(|| HoverPreview {
-                active: self.active,
-                windows: BTreeMap::new(),
-            });
-            if let Some(previous) = self.active {
-                preview.capture(self, previous, None);
-            }
-            preview.capture(self, id, Some(target));
-            // A detached Outliner distinguishes temporary focus from ordinary focus commands.
-            self.select_outline_target_with_activation(target, false);
-            host.repaint();
+            self.preview_panel(target, None);
         }
-        self.outliner = Some(host);
+    }
+
+    pub(super) fn preview_panel(&mut self, target: outliner::Target, mut host: Option<&mut Host>) {
+        let owner = host.as_ref().map(|host| host.id);
+        if self
+            .panel_preview
+            .as_ref()
+            .is_some_and(|preview| preview.owner == owner && preview.target == target)
+        {
+            return;
+        }
+        if let Some(preview) = &self.panel_preview
+            && (preview.owner != owner || owner.is_some())
+        {
+            self.restore_panel_preview(owner.is_none(), host.as_deref_mut());
+        }
+        let Some(id) = outliner::target_window(&self.workspace, target) else {
+            return;
+        };
+        if owner != Some(id) && !self.windows.values().any(|host| host.id == id) {
+            return;
+        }
+        let mut preview = self.panel_preview.take().unwrap_or_else(|| PanelPreview {
+            owner,
+            target,
+            active: self.active,
+            windows: BTreeMap::new(),
+        });
+        preview.target = target;
+        if let Some(previous) = self.active {
+            preview.capture(self, previous, None, host.as_deref());
+        }
+        preview.capture(self, id, Some(target), host.as_deref());
+        if let Some(owner) = owner {
+            preview.capture(self, owner, None, host.as_deref());
+        }
+        self.select_panel_target(target, false, host.as_deref_mut());
+        self.panel_preview = Some(preview);
     }
 
     pub(super) fn finish_outliner_hover(&mut self, reveal: bool) {
-        let Some(mut outliner) = self.outliner.take() else {
-            return;
-        };
-        outliner.hover_target = None;
-        let Some(preview) = outliner.preview.take() else {
-            self.outliner = Some(outliner);
+        if let Some(host) = &mut self.outliner {
+            host.hover_target = None;
+        }
+        if self.outliner_hover_active() {
+            self.restore_panel_preview(reveal, None);
+        }
+    }
+
+    pub(super) fn restore_panel_preview(&mut self, reveal: bool, mut detached: Option<&mut Host>) {
+        let Some(preview) = self.panel_preview.take() else {
             return;
         };
         preview.restore_navigation(&mut self.workspace);
@@ -240,7 +293,12 @@ impl App {
             .active
             .filter(|id| self.index(*id).is_some())
             .or_else(|| self.active.filter(|id| self.index(*id).is_some()));
+        let outliner = preview.owner.is_none();
         for (&id, saved) in &preview.windows {
+            if let Some(host) = detached.as_deref_mut().filter(|host| host.id == id) {
+                self.restore_preview_window(host, saved, reveal, outliner);
+                continue;
+            }
             let Some(key) = self
                 .windows
                 .iter()
@@ -249,46 +307,60 @@ impl App {
                 continue;
             };
             let mut host = self.windows.remove(&key).unwrap();
-            if let Some(pane) = self.focused(id) {
-                self.focus_pane(id, pane);
-            }
-            if saved.quick_visible == Some(false) && host.visible {
-                self.quick_visible(&mut host, false, false);
-            } else if (saved.quick_visible == Some(true) && !host.visible)
-                || reveal
-                    && self.active == Some(id)
-                    && !saved.minimized
-                    && saved.quick_visible != Some(false)
-            {
-                let result = if self.background_smoke {
-                    Ok(())
-                } else {
-                    self.platform.as_ref().map_or(Ok(()), |platform| {
-                        platform.preview_window(
-                            &host.window,
-                            saved.quick_visible.is_some(),
-                            self.config(),
-                        )
-                    })
-                };
-                if let Err(error) = result {
-                    self.errors.push(error);
-                } else {
-                    host.visible = true;
-                    host.occluded = false;
-                }
-            }
-            if saved.minimized && !self.background_smoke {
-                host.window.set_minimized(true);
-            }
-            host.repaint();
+            self.restore_preview_window(&mut host, saved, reveal, outliner);
             self.windows.insert(key, host);
         }
         // Host focus synchronization must not rewrite the restored per-quad memories.
-        preview.restore_navigation(&mut self.workspace);
-        self.outliner = Some(outliner);
+        if outliner {
+            preview.restore_navigation(&mut self.workspace);
+        }
         self.repaint_outliner();
-        self.sync_host_state();
+        if detached.is_none() {
+            self.sync_host_state();
+        }
+    }
+
+    fn restore_preview_window(
+        &mut self,
+        host: &mut Host,
+        saved: &PreviewWindow,
+        reveal: bool,
+        outliner: bool,
+    ) {
+        let id = host.id;
+        if outliner && let Some(pane) = self.focused(id) {
+            self.focus_pane(id, pane);
+        }
+        if saved.quick_visible == Some(false) && host.visible {
+            self.quick_visible(host, false, false);
+        } else if (saved.quick_visible == Some(true) && !host.visible)
+            || reveal
+                && self.active == Some(id)
+                && !saved.minimized
+                && saved.quick_visible != Some(false)
+        {
+            let result = if self.background_smoke {
+                Ok(())
+            } else {
+                self.platform.as_ref().map_or(Ok(()), |platform| {
+                    platform.preview_window(
+                        &host.window,
+                        saved.quick_visible.is_some(),
+                        self.config(),
+                    )
+                })
+            };
+            if let Err(error) = result {
+                self.errors.push(error);
+            } else {
+                host.visible = true;
+                host.occluded = false;
+            }
+        }
+        if saved.minimized && !self.background_smoke {
+            host.window.set_minimized(true);
+        }
+        host.repaint();
     }
 }
 
@@ -346,7 +418,6 @@ impl OutlinerHost {
             check_hover_focus: false,
             keep_open: false,
             hover_target: None,
-            preview: None,
             background,
         })
     }

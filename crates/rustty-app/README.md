@@ -418,6 +418,11 @@ reloads without writing files. `config` clears it and restores the latest
 `window-theme` setting; `system` follows the OS even when configuration forces a
 light or dark appearance.
 
+The command palette also searches the directory names shown on panel labels.
+Matching commands appear first. Use the arrow keys or Ctrl+N and Ctrl+P to select
+and preview a panel. Enter or a click focuses it, and Escape restores the
+original pane and zoom. Typing a panel name alone leaves focus where it was.
+
 Choose **Themes…** in the command palette to search user themes followed by
 bundled themes. Arrow keys or moving the pointer over a theme preview its
 appearance across open windows. Escape restores the previous appearance;

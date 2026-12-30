@@ -6738,6 +6738,64 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
         }
     }
     app.loaded.config.outliner_metadata_icons = previous;
+    app.refresh_directory_labels();
+    let original = serde_json::to_vec(&app.workspace.windows)?;
+    for key in [egui::Key::Escape, egui::Key::Enter] {
+        app.action(event_loop, &mut host, Action::ToggleCommandPalette, true);
+        host.egui.egui_input_mut().focused = true;
+        host.egui
+            .egui_input_mut()
+            .events
+            .push(egui::Event::WindowFocused(true));
+        for _ in 0..2 {
+            app.draw(event_loop, &mut host)?;
+        }
+        for event in [
+            egui::Event::Text(app.directory_labels[&first].clone()),
+            egui::Event::Key {
+                key: egui::Key::ArrowDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ] {
+            host.egui.egui_input_mut().focused = true;
+            host.egui.egui_input_mut().events.push(event);
+            app.draw(event_loop, &mut host)?;
+        }
+        if !host.palette.open
+            || app.focused(window) != Some(first)
+            || app.input_focus(window) != Some(second_last)
+            || serde_json::to_vec(&app.saved_workspace().windows)? != original
+        {
+            return Err(format!(
+                "command palette preview open={} selected={:?} focus={:?} input={:?} expected preview pane={first}, original pane={second_last}, saved matches={}",
+                host.palette.open, host.palette.panel_preview, app.focused(window),
+                app.input_focus(window), serde_json::to_vec(&app.saved_workspace().windows)? == original,
+            ).into());
+        }
+        host.egui.egui_input_mut().events.push(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        app.draw(event_loop, &mut host)?;
+        if host.palette.open || app.panel_preview.is_some() {
+            return Err("command palette left a preview after closing".into());
+        }
+        if key == egui::Key::Escape {
+            if serde_json::to_vec(&app.workspace.windows)? != original {
+                return Err("command palette Escape did not restore navigation".into());
+            }
+        } else if app.focused(window) != Some(first) || app.input_focus(window) != Some(first) {
+            return Err("command palette Enter did not focus the selected panel".into());
+        }
+    }
+    app.workspace.windows = serde_json::from_slice(&original)?;
+    app.draw(event_loop, &mut host)?;
     for id in [first, second, second_last] {
         app.panes.get_mut(&id).unwrap().agent.apply(
             vt::agent::Event::Begin(vt::agent::Snapshot {
@@ -7876,6 +7934,27 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
         .find_map(|(&key, host)| (host.id == other).then_some(key))
         .unwrap();
     let other_pane = app.focused(other).unwrap();
+    app.panes.get_mut(&other_pane).unwrap().cwd = fixture_directory().join("remote-search-target");
+    app.refresh_directory_labels();
+    let mut palette_host = app.windows.remove(&key).unwrap();
+    let saved_active = app.active;
+    app.active = Some(window);
+    let target = Target::Pane {
+        tab: app.tab(other).unwrap().id,
+        pane: other_pane,
+    };
+    palette_host.palette.toggle();
+    app.update_palette_preview(&mut palette_host, Some(target));
+    if app.panel_preview.as_ref().map(|preview| preview.target) != Some(target)
+        || app.active != Some(window)
+        || !app.windows[&other_key].visible
+    {
+        return Err("palette preview did not reveal the other window without taking input".into());
+    }
+    app.update_palette_preview(&mut palette_host, None);
+    palette_host.palette.toggle();
+    app.active = saved_active;
+    app.windows.insert(key, palette_host);
     let rows = app.outline_rows();
     assert_eq!(
         rows.iter()
@@ -7931,8 +8010,6 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
     let scale = other_host.window.scale_factor();
     let point = Pos2::new(40.0, 80.0);
     app.windows.insert(other_key, other_host);
-    app.panes.get_mut(&other_pane).unwrap().cwd = fixture_directory().join("remote-search-target");
-    app.refresh_directory_labels();
     app.select_outline_target(Target::Window(window));
     if !app.background_smoke {
         app.windows[&other_key].window.set_minimized(true);

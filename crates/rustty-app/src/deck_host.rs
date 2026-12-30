@@ -238,12 +238,12 @@ impl App {
         self.windows
             .values()
             .find(|host| host.visible && host.focused && !host.occluded && host.peek.is_none())
-            .and_then(|host| self.focused(host.id))
+            .and_then(|host| self.input_focus(host.id))
     }
     pub(super) fn notification_focused(&self, pane: Id, host: Option<&Host>) -> bool {
         host.into_iter()
             .chain(self.windows.values())
-            .any(|host| host.visible && host.focused && self.focused(host.id) == Some(pane))
+            .any(|host| host.visible && host.focused && self.input_focus(host.id) == Some(pane))
     }
     pub(super) fn update_deck_commands(&mut self) {
         let config = &self.loaded.config;
@@ -280,7 +280,7 @@ impl App {
                     && !host.occluded
                     && host.peek.is_none()
             })
-            .and_then(|host| self.focused(host.id))
+            .and_then(|host| self.input_focus(host.id))
             .or_else(|| self.deck_focused());
         if let Some(id) = focused
             && let Some(pane) = self.panes.get_mut(&id)

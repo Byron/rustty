@@ -1,13 +1,15 @@
-//! A searchable command list with shortcuts from the active configuration.
+//! Search commands and panel names while keeping keyboard input in the palette.
 
 use egui::{Color32, Key, RichText, Vec2};
 use rustty::config::{Action, Config, Direction, KeyBinding, KeyTrigger, ThemeChoice};
+use rustty_app::outliner::Target;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum PaletteEvent {
     Action(Action),
     PreviewTheme(ThemeChoice),
     AcceptTheme(ThemeChoice),
+    SelectPanel(Target),
 }
 
 #[derive(Default)]
@@ -15,6 +17,7 @@ pub(super) struct CommandPalette {
     pub open: bool,
     query: String,
     selected: Option<usize>,
+    pub panel_preview: Option<Target>,
     themes: Option<Vec<ThemeChoice>>,
     last_preview: Option<std::path::PathBuf>,
     pointer_position: Option<egui::Pos2>,
@@ -25,6 +28,7 @@ impl CommandPalette {
         self.open = !self.open;
         self.query.clear();
         self.selected = None;
+        self.panel_preview = None;
         self.themes = None;
         self.last_preview = None;
     }
@@ -33,6 +37,7 @@ impl CommandPalette {
         self.open = true;
         self.query.clear();
         self.selected = Some(0);
+        self.panel_preview = None;
         self.themes = Some(themes);
         self.last_preview = None;
     }
@@ -43,9 +48,11 @@ impl CommandPalette {
         id: egui::Id,
         config: &Config,
         request_focus: &mut bool,
+        panels: &[(Target, &str, &str)],
     ) -> Option<PaletteEvent> {
         if root.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             self.open = false;
+            self.panel_preview = None;
             return None;
         }
         let (pointer_position, pointer_moved) = root.input(|input| {
@@ -119,7 +126,7 @@ impl CommandPalette {
                     let hint = if self.themes.is_some() {
                         "Select a theme"
                     } else {
-                        "Execute a command"
+                        "Search commands and panels"
                     };
                     let query = ui.add_sized(
                         [ui.available_width(), 48.0],
@@ -140,13 +147,25 @@ impl CommandPalette {
                         Vec::new()
                     };
                     commands.retain(|(label, _)| matches_query(label, needle));
+                    let panels = panels
+                        .iter()
+                        .filter(|(_, name, _)| {
+                            self.themes.is_none()
+                                && !needle.is_empty()
+                                && matches_query(name, needle)
+                        })
+                        .collect::<Vec<_>>();
                     let themes = self.themes.as_ref().map(|themes| {
                         themes
                             .iter()
                             .filter(|theme| matches_query(&theme.name, needle))
                             .collect::<Vec<_>>()
                     });
-                    let count = themes.as_ref().map_or(commands.len(), Vec::len);
+                    let panel_at =
+                        |index: usize| panels.get(index.checked_sub(commands.len())?).copied();
+                    let count = themes
+                        .as_ref()
+                        .map_or(commands.len() + panels.len(), Vec::len);
                     let event_at = |index: usize| {
                         if let Some(themes) = &themes {
                             themes
@@ -156,10 +175,27 @@ impl CommandPalette {
                             commands
                                 .get(index)
                                 .map(|(_, action)| PaletteEvent::Action(action.clone()))
+                                .or_else(|| {
+                                    panel_at(index)
+                                        .map(|(target, ..)| PaletteEvent::SelectPanel(*target))
+                                })
                         }
                     };
-                    if query.changed() {
-                        self.selected = (themes.is_some() || !needle.is_empty()).then_some(0);
+                    if themes.is_some() {
+                        if query.changed() {
+                            self.selected = Some(0);
+                        }
+                    } else {
+                        self.selected = if query.changed() {
+                            (!needle.is_empty() && !commands.is_empty()).then_some(0)
+                        } else if let Some(target) = self.panel_preview {
+                            panels
+                                .iter()
+                                .position(|(candidate, ..)| *candidate == target)
+                                .map(|index| commands.len() + index)
+                        } else {
+                            self.selected.filter(|&index| index < commands.len())
+                        };
                     }
                     self.selected = self.selected.filter(|index| *index < count);
                     if count > 0 {
@@ -174,6 +210,8 @@ impl CommandPalette {
                             );
                         }
                     }
+                    self.panel_preview =
+                        self.selected.and_then(panel_at).map(|(target, ..)| *target);
                     let enter =
                         query.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                     if enter {
@@ -212,6 +250,8 @@ impl CommandPalette {
                                         theme.name.as_str(),
                                         if theme.user { "User" } else { "Bundled" }.to_owned(),
                                     )
+                                } else if let Some((_, name, tab)) = panel_at(index) {
+                                    (*name, format!("Panel · {tab}"))
                                 } else {
                                     let (label, command) = &commands[index];
                                     (
@@ -262,13 +302,19 @@ impl CommandPalette {
                 });
                 if matches!(
                     action,
-                    Some(PaletteEvent::Action(_) | PaletteEvent::AcceptTheme(_))
+                    Some(
+                        PaletteEvent::Action(_)
+                            | PaletteEvent::AcceptTheme(_)
+                            | PaletteEvent::SelectPanel(_)
+                    )
                 ) {
                     self.open = false;
+                    self.panel_preview = None;
                 }
             });
         if response.response.clicked_elsewhere() {
             self.open = false;
+            self.panel_preview = None;
             root.ctx().request_repaint();
             return None;
         }
@@ -581,6 +627,17 @@ mod tests {
         focus: &mut bool,
         events: Vec<egui::Event>,
     ) -> (Option<PaletteEvent>, egui::FullOutput) {
+        draw_with_panels(context, palette, config, focus, events, &[])
+    }
+
+    fn draw_with_panels(
+        context: &egui::Context,
+        palette: &mut CommandPalette,
+        config: &Config,
+        focus: &mut bool,
+        events: Vec<egui::Event>,
+        panels: &[(Target, &str, &str)],
+    ) -> (Option<PaletteEvent>, egui::FullOutput) {
         let mut action = None;
         let mut raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -593,7 +650,7 @@ mod tests {
         };
         rustty_app::input::filter_egui_events(&mut raw, true);
         let mut output = context.run_ui(raw, |root| {
-            action = palette.show(root, egui::Id::new("palette"), config, focus)
+            action = palette.show(root, egui::Id::new("palette"), config, focus, panels)
         });
         output.textures_delta.clear();
         (action, output)
@@ -601,6 +658,38 @@ mod tests {
 
     fn key(key: Key) -> egui::Event {
         modified_key(key, egui::Modifiers::NONE)
+    }
+
+    #[test]
+    fn panels_require_navigation_and_keep_selection_by_target() {
+        let context = egui::Context::default();
+        let config = Config::default();
+        let first = Target::Pane { tab: 1, pane: 2 };
+        let second = Target::Pane { tab: 3, pane: 4 };
+        let panels = [
+            (first, "zxproject", "First tab"),
+            (second, "zxproject", "Second tab"),
+        ];
+        let mut palette = CommandPalette::default();
+        palette.toggle();
+        let mut focus = true;
+        let mut frame = |events, panels: &[_], expected| {
+            let (event, _) =
+                draw_with_panels(&context, &mut palette, &config, &mut focus, events, panels);
+            assert_eq!(palette.panel_preview, expected);
+            event
+        };
+        frame(vec![], &panels, None);
+        frame(vec![egui::Event::Text("zxp".into())], &panels, None);
+        assert_eq!(frame(vec![key(Key::Enter)], &panels, None), None);
+        frame(vec![key(Key::ArrowDown)], &panels, Some(first));
+        frame(vec![key(Key::ArrowDown)], &panels, Some(second));
+        frame(vec![], &panels[1..], Some(second));
+        assert_eq!(
+            frame(vec![key(Key::Enter)], &panels[1..], None),
+            Some(PaletteEvent::SelectPanel(second))
+        );
+        assert!(!palette.open);
     }
 
     fn modified_key(key: Key, modifiers: egui::Modifiers) -> egui::Event {
@@ -1313,7 +1402,7 @@ mod tests {
                     .unwrap()
                     .native_pixels_per_point = Some(scale);
                 let mut output = context.run_ui(input, |root| {
-                    palette.show(root, id, &config, &mut focus);
+                    palette.show(root, id, &config, &mut focus, &[]);
                 });
                 output.textures_delta.clear();
             }

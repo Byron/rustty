@@ -1714,6 +1714,7 @@ struct App {
     closing: Vec<Session>,
     windows: HashMap<WindowId, Host>,
     outliner: Option<outliner_host::OutlinerHost>,
+    panel_preview: Option<outliner_host::PanelPreview>,
     platform: Option<Platform>,
     tui_notifications: tui_notifications::Controller,
     consumed_global_keys: HashSet<PhysicalKey>,
@@ -1966,6 +1967,7 @@ pub fn run() -> Result<()> {
         closing: Vec::new(),
         windows: HashMap::new(),
         outliner: None,
+        panel_preview: None,
         platform: None,
         tui_notifications: tui_notifications::Controller::default(),
         consumed_global_keys: HashSet::new(),
@@ -2303,6 +2305,10 @@ impl App {
         self.deck.dirty = true;
         let now = Instant::now();
         let mut focused_panes = HashSet::new();
+        let preview = self
+            .panel_preview
+            .as_ref()
+            .filter(|preview| preview.owner.is_some());
         for host in self.windows.values_mut() {
             let focused = self
                 .workspace
@@ -2312,7 +2318,13 @@ impl App {
                 .and_then(|window| window.tabs.get(window.active_tab))
                 .map(|tab| tab.focused)
                 .filter(|_| host.focused && host.visible);
-            focused_panes.extend(focused);
+            if host.focused && host.visible {
+                focused_panes.extend(
+                    preview
+                        .and_then(|preview| preview.input_focus(host.id))
+                        .or(focused),
+                );
+            }
             if host.focus_hint.focus(focused, now) {
                 host.repaint();
             }
@@ -3728,17 +3740,35 @@ impl App {
         self.select_outline_target_with_activation(target, true);
     }
     fn select_outline_target_with_activation(&mut self, target: outliner::Target, activate: bool) {
+        if self
+            .panel_preview
+            .as_ref()
+            .is_some_and(|preview| preview.owner.is_some())
+        {
+            self.restore_panel_preview(false, None);
+        }
+        self.select_panel_target(target, activate, None);
+    }
+    fn select_panel_target(
+        &mut self,
+        target: outliner::Target,
+        activate: bool,
+        mut detached: Option<&mut Host>,
+    ) {
         let Some(id) = outliner::target_window(&self.workspace, target) else {
             return;
         };
-        let Some(key) = self
+        let key = self
             .windows
             .iter()
-            .find_map(|(&key, host)| (host.id == id).then_some(key))
-        else {
+            .find_map(|(&key, host)| (host.id == id).then_some(key));
+        if key.is_none() && detached.as_ref().is_none_or(|host| host.id != id) {
             return;
-        };
-        if self.config().quick_terminal_autohide
+        }
+        let from_palette = detached.is_some();
+        let palette_preview = !activate && from_palette;
+        if !palette_preview
+            && self.config().quick_terminal_autohide
             && let Some(previous) = self.active.filter(|previous| *previous != id)
             && self
                 .index(previous)
@@ -3755,10 +3785,11 @@ impl App {
         if activate && let Some(host) = &mut self.outliner {
             self.consumed_global_keys.extend(host.held_keys.drain());
         }
-        let mut host = self.windows.remove(&key).unwrap();
+        let mut stored = key.and_then(|key| self.windows.remove(&key));
+        let host = stored.as_mut().or(detached.as_deref_mut()).unwrap();
         let previous = self.focused(id);
         let selected = outliner::select_workspace(&mut self.workspace, self.active, target);
-        if activate || selected.is_some() {
+        if !palette_preview && (activate || selected.is_some()) {
             host.search_focus = None;
             host.search_rects.clear();
             host.focus_text_input = false;
@@ -3768,13 +3799,21 @@ impl App {
             if let Some(previous) = previous.and_then(|id| self.panes.get_mut(&id)) {
                 previous.reset_selection_gesture();
             }
-            self.cancel_selection_drag(&mut host);
+            self.cancel_selection_drag(host);
             host.peek = None;
+            if !palette_preview {
+                self.focus_pane(id, pane);
+            }
+        } else if activate
+            && from_palette
+            && let outliner::Target::Pane { pane, .. } = target
+            && self.focused(id) == Some(pane)
+        {
             self.focus_pane(id, pane);
         }
         let quick = self.workspace.windows[self.index(id).unwrap()].quick;
         if activate {
-            self.reveal_host(&mut host, quick);
+            self.reveal_host(host, quick);
         } else if let Some(platform) = &self.platform {
             let result = if self.background_smoke {
                 Ok(())
@@ -3787,17 +3826,34 @@ impl App {
                     host.occluded = false;
                     host.quick_used |= quick;
                     if quick {
-                        self.remember_quick_frame(&host);
+                        self.remember_quick_frame(host);
                     }
                     host.repaint();
                 }
                 Err(error) => self.errors.push(error),
             }
         }
-        self.active = Some(id);
-        self.windows.insert(key, host);
+        if !palette_preview {
+            self.active = Some(id);
+        }
+        if let Some((key, host)) = key.zip(stored) {
+            self.windows.insert(key, host);
+        }
         self.repaint_outliner();
-        self.sync_host_state();
+        if !from_palette {
+            self.sync_host_state();
+        }
+    }
+    fn update_palette_preview(&mut self, host: &mut Host, target: Option<outliner::Target>) {
+        if let Some(target) = target {
+            self.preview_panel(target, Some(host));
+        } else if self
+            .panel_preview
+            .as_ref()
+            .is_some_and(|preview| preview.owner == Some(host.id))
+        {
+            self.restore_panel_preview(true, Some(host));
+        }
     }
     fn outliner_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         let mut host = self.outliner.take().unwrap();
@@ -4707,6 +4763,18 @@ impl App {
             host.repaint();
             return true;
         }
+        if action != Action::ToggleCommandPalette
+            && self
+                .panel_preview
+                .as_ref()
+                .is_some_and(|preview| preview.owner == Some(host.id))
+        {
+            self.update_palette_preview(host, None);
+            if host.palette.open {
+                host.palette.toggle();
+            }
+            host.focus_text_input = host.search_focus.is_some();
+        }
         let focused = self.focused(host.id);
         let exits_app = self.config().quit_after_last_window_closed
             && (closes_last_window(&self.workspace, host.id, &action)
@@ -5160,6 +5228,11 @@ impl App {
                     self.cancel_theme_preview(Some(host));
                 } else {
                     host.palette.toggle();
+                    self.update_palette_preview(host, None);
+                    if host.palette.open {
+                        self.cancel_peek(host);
+                        self.finish_outliner_hover(true);
+                    }
                 }
                 host.focus_text_input = host.palette.open || host.search_focus.is_some();
             }
@@ -5979,6 +6052,13 @@ impl App {
         self.invalidate_mouse_hovers();
         if self.workspace.reconcile_pinned_panes() {
             self.changed();
+        }
+        if self.panel_preview.as_ref().is_some_and(|preview| {
+            preview.owner.is_some()
+                && (preview.owner.is_some_and(|id| self.index(id).is_none())
+                    || outliner::target_window(&self.workspace, preview.target).is_none())
+        }) {
+            self.restore_panel_preview(false, None);
         }
         if self
             .theme_preview
@@ -7371,7 +7451,7 @@ impl App {
                                 );
                             }
                             let accepts_input = !pane.exited && pane.session.accepts_input();
-                            let is_focused = host.focused && id == focused && host.peek.is_none() && accepts_input;
+                            let is_focused = host.focused && id == focused && host.peek.is_none() && !host.palette.open && accepts_input;
                             needs_blink |= !synchronized
                                 && is_focused
                                 && !pane.exited
@@ -7978,6 +8058,18 @@ impl App {
                 }
             }
             if host.palette.open {
+                let panels: Vec<_> = self.workspace.windows.iter()
+                    .flat_map(|window| &window.tabs)
+                    .flat_map(|tab| tab.panes.keys().filter_map(|&pane| {
+                        if tab.modal_pane().is_some_and(|modal| modal != pane)
+                            || tab.server_view.as_ref().is_some_and(|view| !view.iter().any(|rect| rect.pane == pane))
+                        {
+                            return None;
+                        }
+                        let name = self.directory_labels.get(&pane)?;
+                        Some((outliner::Target::Pane { tab: tab.id, pane }, name.as_str(), self.tab_name(tab)))
+                    }))
+                    .collect();
                 palette_event = host
                     .palette
                     .show(
@@ -7985,6 +8077,7 @@ impl App {
                         egui::Id::new(("palette", host.id)),
                         &config,
                         &mut host.focus_text_input,
+                        &panels,
                     )
                     .or(palette_event.take());
                 if !host.palette.open {
@@ -8297,8 +8390,17 @@ impl App {
             Some(PaletteEvent::Action(action)) => commands.push(action),
             Some(PaletteEvent::PreviewTheme(theme)) => self.preview_theme(host, theme, false),
             Some(PaletteEvent::AcceptTheme(theme)) => self.preview_theme(host, theme, true),
+            Some(PaletteEvent::SelectPanel(target)) => {
+                self.update_palette_preview(host, None);
+                self.consumed_global_keys.extend(host.consumed_keys.drain());
+                self.select_panel_target(target, true, Some(host));
+                host.unfocus_text_input = true;
+                host.repaint();
+            }
             None => {}
         }
+        let preview = host.palette.panel_preview.filter(|_| host.palette.open);
+        self.update_palette_preview(host, preview);
         if !host.palette.open
             && self
                 .theme_preview
@@ -9989,6 +10091,15 @@ impl ApplicationHandler<Event> for App {
                         self.focus_pane(host.id, pane);
                     }
                 } else {
+                    if self
+                        .panel_preview
+                        .as_ref()
+                        .is_some_and(|preview| preview.owner == Some(host.id))
+                    {
+                        self.update_palette_preview(&mut host, None);
+                        host.palette.toggle();
+                        host.focus_text_input = host.search_focus.is_some();
+                    }
                     self.cancel_selection_drag(&mut host);
                     self.cancel_peek(&mut host);
                     host.modifiers = Modifiers::default();
