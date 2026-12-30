@@ -27,6 +27,7 @@ const AGENT_STATES: [AgentState; 7] = [
 ];
 const CRUMB_PADDING: f32 = 6.0;
 const CRUMB_ICON_GAP: f32 = 6.0;
+const SIBLING_ICON_PADDING: f32 = 2.0;
 const CRUMB_HEIGHT: f32 = 26.0;
 const INDENT: f32 = 18.0;
 pub const TMUXX_TAG_WIDTH: f32 = 44.0;
@@ -541,7 +542,7 @@ pub fn tab_contents(
                     ui,
                     (&row.label, &row.metadata_icons),
                     label,
-                    label.left(),
+                    label.with_max_x(label.right() - CRUMB_PADDING),
                     foreground,
                     &[],
                     Some((
@@ -974,7 +975,9 @@ fn paint_tree_row(
             ui,
             (&row.label, &row.metadata_icons),
             label_rect,
-            text_left,
+            label_rect
+                .with_min_x(text_left)
+                .with_max_x(label_rect.right() - CRUMB_PADDING),
             foreground,
             &[],
             Some((
@@ -1501,15 +1504,25 @@ fn breadcrumb_path(
     max_width: f32,
     highlights: Option<&[Range<usize>]>,
     quad_highlight: Option<QuadHighlight>,
-    label_color: Option<Color32>,
     label_background: Option<LabelBackground>,
+    trailing_padding: f32,
 ) -> Output {
     if rows.is_empty() || max_width <= 0.0 {
         return Output::default();
     }
     let bold_font = label_background.map(|_| bold_label_font(ui, 13.0));
     let suffix = bold_font.as_ref().zip(label_background);
+    let label_color = label_background
+        .is_none()
+        .then(|| ui.visuals().selection.bg_fill);
     let foreground = ui.visuals().text_color();
+    let right_padding = |index| {
+        if index + 1 == rows.len() {
+            trailing_padding
+        } else {
+            CRUMB_PADDING
+        }
+    };
     let labels: Vec<_> = rows
         .iter()
         .enumerate()
@@ -1537,7 +1550,8 @@ fn breadcrumb_path(
     let mut widths: Vec<f32> = rows
         .iter()
         .zip(&labels)
-        .map(|(row, label)| {
+        .enumerate()
+        .map(|(index, (row, label))| {
             let icons = icons::Icons::layout(ui, &row.metadata_icons, max_width);
             let icon_gap = if icons.width > 0.0 && !label.is_empty() {
                 CRUMB_ICON_GAP
@@ -1554,7 +1568,8 @@ fn breadcrumb_path(
             ui.painter().layout_job(job).size().x
                 + icons.width
                 + icon_gap
-                + 2.0 * CRUMB_PADDING
+                + CRUMB_PADDING
+                + right_padding(index)
                 + if row.tab_index.is_none() {
                     row_icon_width(row)
                         + if label.is_empty() {
@@ -1649,7 +1664,8 @@ fn breadcrumb_path(
             ui,
             (&labels[index], &row.metadata_icons),
             rect,
-            text_left,
+            rect.with_min_x(text_left)
+                .with_max_x(rect.right() - right_padding(index)),
             label_color.unwrap_or(foreground),
             if index + 1 == rows.len() {
                 highlights.unwrap_or_default()
@@ -1769,7 +1785,8 @@ fn compact_path(
     };
     let max_width = ui.available_width();
     // shortcut: sibling icons get at most half the row, revisit if large groups need overflow navigation.
-    let budget = max_width / 2.0 - CRUMB_ICON_GAP;
+    let padding = 2.0 * SIBLING_ICON_PADDING;
+    let budget = max_width / 2.0 - padding;
     let mut remaining = budget;
     let mut buttons = Vec::new();
     for sibling in parent
@@ -1777,7 +1794,7 @@ fn compact_path(
         .into_iter()
         .flatten()
     {
-        if remaining <= CRUMB_ICON_GAP {
+        if remaining <= padding {
             break;
         }
         if sibling.target == row.target {
@@ -1796,7 +1813,7 @@ fn compact_path(
         let icons = icons::Icons::layout(
             ui,
             &sibling.metadata_icons,
-            remaining - CRUMB_ICON_GAP - agent_width - gap,
+            remaining - padding - agent_width - gap,
         );
         let content = agent_width
             + if icons.width > 0.0 {
@@ -1804,30 +1821,30 @@ fn compact_path(
             } else {
                 0.0
             };
-        let width = content + CRUMB_ICON_GAP;
+        let width = content + padding;
         if content > 0.0 && width <= remaining {
             buttons.push((sibling, icons, agent_width + gap, width));
             remaining -= width;
         }
     }
-    let reserved = if buttons.is_empty() {
-        0.0
+    let trailing_padding = if buttons.is_empty() {
+        CRUMB_PADDING
     } else {
-        budget - remaining + CRUMB_ICON_GAP
+        SIBLING_ICON_PADDING
     };
     let mut output = breadcrumb_path(
         ui,
         path,
-        max_width - reserved,
+        max_width - (budget - remaining),
         highlights,
         quad_highlight,
-        style.is_none().then(|| ui.visuals().selection.bg_fill),
         label_background,
+        trailing_padding,
     );
     if highlights.is_some() && output.hovered.is_some() {
         output.hovered = Some(row.target);
     }
-    let mut left = ui.min_rect().right() + CRUMB_ICON_GAP;
+    let mut left = ui.min_rect().right();
     let top = ui.min_rect().top();
     let foreground = ui.visuals().text_color();
     for (sibling, icons, metadata_offset, width) in buttons {
@@ -1846,7 +1863,7 @@ fn compact_path(
                 egui::StrokeKind::Inside,
             );
         }
-        let icon_left = left + CRUMB_ICON_GAP / 2.0;
+        let icon_left = left + SIBLING_ICON_PADDING;
         if let Some(state) = sibling.agent_state {
             crate::deck::paint_state(
                 ui.painter(),
@@ -2055,17 +2072,18 @@ pub fn label_job(
 fn paint_label(
     ui: &egui::Ui,
     (label, icons): (&str, &str),
+    clip: Rect,
     rect: Rect,
-    left: f32,
     foreground: Color32,
     highlights: &[Range<usize>],
     suffix: Option<(&FontId, LabelBackground)>,
 ) {
-    let width = (rect.right() - left - 6.0).max(0.0);
-    if width == 0.0 {
+    let width = rect.width();
+    if width <= 0.0 {
         return;
     }
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let left = rect.left();
+    let painter = ui.painter().with_clip_rect(clip.intersect(ui.clip_rect()));
     let gap = if label.is_empty() {
         0.0
     } else {
@@ -2845,13 +2863,34 @@ mod tests {
 
         output.textures_delta.clear();
         rows[2].label = "i".into();
+        rows.push(Row {
+            target: Target::Pane { tab: 1, pane: 4 },
+            label: "Sibling".into(),
+            focused: false,
+            metadata_icons: "🟢".into(),
+            ..rows[2].clone()
+        });
         let (output, _) = pin_frame(&context, &rows, &[3], Vec::new());
-        let pinned = images(&output);
-        assert_eq!(pinned.len(), 4, "pane row and pinned breadcrumb");
+        let pin = context
+            .read_response(egui::Id::new(("outliner-pin-drop", 3_u64)))
+            .unwrap()
+            .rect;
+        let pinned: Vec<_> = images(&output)
+            .into_iter()
+            .filter(|(_, rect, _)| pin.contains(rect.center()))
+            .collect();
+        let [_, (_, green, _), (_, sibling, _)] = pinned.as_slice() else {
+            panic!("expected two pane icons and one sibling icon");
+        };
         assert!(
             pinned
                 .iter()
                 .all(|(_, rect, clip)| rect.right() <= clip.right())
+        );
+        let gap = sibling.left() - green.right();
+        assert!(
+            (0.0..=5.0).contains(&gap),
+            "pinned metadata icon gap: {gap}"
         );
     }
 
@@ -6448,12 +6487,16 @@ mod tests {
         frame(&context, &rows, Vec::new(), true);
         let (output, _) = frame(&context, &rows, Vec::new(), true);
         let rendered = |icon| {
-            output.shapes.iter().any(|shape| {
-                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == icon)
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == icon => Some(text),
+                _ => None,
             })
         };
-        assert!(rendered("+") && rendered("!"));
-        assert!(!rendered("?"));
+        let own = rendered("+").unwrap();
+        let sibling = rendered("!").unwrap();
+        let gap = sibling.pos.x - (own.pos.x + own.galley.size().x);
+        assert!((0.0..=4.0).contains(&gap), "metadata icon gap: {gap}");
+        assert!(rendered("?").is_none());
 
         let button = node(&output, &format!("Focus sibling {}", description(&rows[2]))).unwrap();
         let hit = button.bounds().unwrap();
@@ -6464,10 +6507,7 @@ mod tests {
         let path_start = bounds(&output, &rows[0]).left();
         assert!(hit.x0 >= f64::from(bounds(&output, &rows[1]).right()));
         assert!(hit.x1 <= f64::from(path_start + 140.0));
-        assert_eq!(
-            click(&context, &rows, pos, true),
-            Some(rows[2].target)
-        );
+        assert_eq!(click(&context, &rows, pos, true), Some(rows[2].target));
     }
 
     #[test]
