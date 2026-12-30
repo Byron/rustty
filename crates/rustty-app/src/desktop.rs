@@ -3621,6 +3621,15 @@ impl App {
     }
 
     fn outline_rows(&self) -> Vec<outliner::Row> {
+        let quick_used = self
+            .windows
+            .values()
+            .filter(|host| host.quick_used)
+            .map(|host| host.id)
+            .collect();
+        self.workspace_outline(&quick_used)
+    }
+    fn workspace_outline(&self, quick_used: &HashSet<Id>) -> Vec<outliner::Row> {
         let tab_labels = self
             .workspace
             .windows
@@ -3628,18 +3637,12 @@ impl App {
             .flat_map(|window| &window.tabs)
             .map(|tab| (tab.id, self.tab_name(tab).to_owned()))
             .collect();
-        let quick_used = self
-            .windows
-            .values()
-            .filter(|host| host.quick_used)
-            .map(|host| host.id)
-            .collect();
         let mut rows = outliner::workspace_rows(
             &self.workspace,
             self.active,
             &self.directory_labels,
             &tab_labels,
-            &quick_used,
+            quick_used,
             &self
                 .tmuxx
                 .iter()
@@ -3653,6 +3656,37 @@ impl App {
                 .collect(),
         );
         self.annotate_outline_rows(&mut rows);
+        rows
+    }
+    fn palette_panels(&self) -> Vec<outliner::Row> {
+        let eligible: HashSet<_> = self
+            .workspace
+            .windows
+            .iter()
+            .flat_map(|window| &window.tabs)
+            .flat_map(|tab| {
+                let modal = tab.modal_pane();
+                tab.panes.keys().copied().filter(move |&pane| {
+                    modal.is_none_or(|modal| modal == pane)
+                        && tab
+                            .server_view
+                            .as_ref()
+                            .is_none_or(|view| view.iter().any(|rect| rect.pane == pane))
+                        && self.directory_labels.contains_key(&pane)
+                })
+            })
+            .collect();
+        let quick = self
+            .workspace
+            .windows
+            .iter()
+            .filter(|window| window.quick)
+            .map(|window| window.id)
+            .collect();
+        let mut rows = self.workspace_outline(&quick);
+        rows.retain(|row| {
+            !matches!(row.target, outliner::Target::Pane { pane, .. } if !eligible.contains(&pane))
+        });
         rows
     }
     fn annotate_outline_rows(&self, rows: &mut [outliner::Row]) {
@@ -8058,18 +8092,6 @@ impl App {
                 }
             }
             if host.palette.open {
-                let panels: Vec<_> = self.workspace.windows.iter()
-                    .flat_map(|window| &window.tabs)
-                    .flat_map(|tab| tab.panes.keys().filter_map(|&pane| {
-                        if tab.modal_pane().is_some_and(|modal| modal != pane)
-                            || tab.server_view.as_ref().is_some_and(|view| !view.iter().any(|rect| rect.pane == pane))
-                        {
-                            return None;
-                        }
-                        let name = self.directory_labels.get(&pane)?;
-                        Some((outliner::Target::Pane { tab: tab.id, pane }, name.as_str(), self.tab_name(tab)))
-                    }))
-                    .collect();
                 palette_event = host
                     .palette
                     .show(
@@ -8077,7 +8099,7 @@ impl App {
                         egui::Id::new(("palette", host.id)),
                         &config,
                         &mut host.focus_text_input,
-                        &panels,
+                        || self.palette_panels(),
                     )
                     .or(palette_event.take());
                 if !host.palette.open {

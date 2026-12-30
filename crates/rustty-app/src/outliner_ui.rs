@@ -1,6 +1,6 @@
 //! A movable hierarchy and its compact breadcrumb.
 use crate::{
-    outliner::{Expansion, Row, Target, Zoom, has_children, pinned_paths},
+    outliner::{Expansion, Row, SearchResult, Target, Zoom, has_children, pinned_paths},
     presentation::TabAccent,
     workspace::Id,
 };
@@ -1498,11 +1498,66 @@ pub fn breadcrumb(ui: &mut egui::Ui, rows: &[Row], max_width: f32) -> Option<Tar
     .inner
 }
 
+pub fn panel_breadcrumb(
+    ui: &mut egui::Ui,
+    result: &SearchResult,
+    selected: bool,
+    mut background: LabelBackground,
+) -> egui::Response {
+    let (panel, parents) = result.path.split_last().unwrap();
+    let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), 32.0));
+    let response = ui.interact(rect, ui.id().with(panel.target), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact_selectable(&response, selected);
+        ui.painter().rect_filled(rect, 5, visuals.weak_bg_fill);
+        if response.has_focus() {
+            ui.painter()
+                .rect_stroke(rect, 5, visuals.fg_stroke, egui::StrokeKind::Inside);
+        }
+        background.fill = background.fill.blend(visuals.weak_bg_fill);
+        background.accent = panel.color.map_or(background.accent, rgb);
+        let bounds = rect.shrink2(Vec2::new(4.0, (rect.height() - CRUMB_HEIGHT) / 2.0));
+        let mut path_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(bounds)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        path_ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+        breadcrumb_path(
+            &mut path_ui,
+            &result.path,
+            bounds.width(),
+            BreadcrumbMode::Display(&result.highlights),
+            None,
+            Some(background),
+            CRUMB_PADDING,
+        );
+    }
+    let panel = description(panel);
+    let label = parents
+        .iter()
+        .filter(|row| !matches!(row.target, Target::Quad { .. }))
+        .map(|row| row.label.as_str())
+        .chain([panel.as_str()])
+        .collect::<Vec<_>>()
+        .join(" › ");
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, &label)
+    });
+    response.on_hover_text(label)
+}
+
+enum BreadcrumbMode<'a> {
+    Navigate,
+    Search(&'a [Range<usize>]),
+    Display(&'a [Range<usize>]),
+}
+
 fn breadcrumb_path(
     ui: &mut egui::Ui,
     rows: &[Row],
     max_width: f32,
-    highlights: Option<&[Range<usize>]>,
+    mode: BreadcrumbMode<'_>,
     quad_highlight: Option<QuadHighlight>,
     label_background: Option<LabelBackground>,
     trailing_padding: f32,
@@ -1510,6 +1565,11 @@ fn breadcrumb_path(
     if rows.is_empty() || max_width <= 0.0 {
         return Output::default();
     }
+    let (highlights, sense) = match mode {
+        BreadcrumbMode::Navigate => (&[][..], Some(Sense::click())),
+        BreadcrumbMode::Search(highlights) => (highlights, Some(Sense::hover())),
+        BreadcrumbMode::Display(highlights) => (highlights, None),
+    };
     let bold_font = label_background.map(|_| bold_label_font(ui, 13.0));
     let suffix = bold_font.as_ref().zip(label_background);
     let label_color = label_background
@@ -1632,27 +1692,7 @@ fn breadcrumb_path(
                 egui::Shape::rect_filled(highlight_rect, 4, rgb(highlight.accent.background)),
             );
         }
-        let response = ui.interact(
-            rect,
-            ui.id().with(("breadcrumb", row.target)),
-            if highlights.is_some() {
-                Sense::hover()
-            } else {
-                Sense::click()
-            },
-        );
-        if response.hovered() {
-            output.hovered = Some(row.target);
-        }
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-        if response.hovered() || response.has_focus() {
-            painter.rect_stroke(
-                rect.shrink(0.5),
-                3,
-                Stroke::new(1.0, weak_foreground),
-                egui::StrokeKind::Inside,
-            );
-        }
         let text_left = if row.tab_index.is_some() {
             x + CRUMB_PADDING
         } else {
@@ -1668,7 +1708,7 @@ fn breadcrumb_path(
                 .with_max_x(rect.right() - right_padding(index)),
             label_color.unwrap_or(foreground),
             if index + 1 == rows.len() {
-                highlights.unwrap_or_default()
+                highlights
             } else {
                 &[]
             },
@@ -1679,22 +1719,36 @@ fn breadcrumb_path(
                 (font, background)
             }),
         );
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                if highlights.is_some() {
-                    egui::WidgetType::Label
-                } else {
-                    egui::WidgetType::Button
-                },
-                ui.is_enabled(),
-                description(row),
-            )
-        });
-        if response.clicked() {
-            response.surrender_focus();
-            output.selected = Some(row.target);
+        if let Some(sense) = sense {
+            let response = ui.interact(rect, ui.id().with(("breadcrumb", row.target)), sense);
+            if response.hovered() {
+                output.hovered = Some(row.target);
+            }
+            if response.hovered() || response.has_focus() {
+                painter.rect_stroke(
+                    rect.shrink(0.5),
+                    3,
+                    Stroke::new(1.0, weak_foreground),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    if sense.senses_click() {
+                        egui::WidgetType::Button
+                    } else {
+                        egui::WidgetType::Label
+                    },
+                    ui.is_enabled(),
+                    description(row),
+                )
+            });
+            if response.clicked() {
+                response.surrender_focus();
+                output.selected = Some(row.target);
+            }
+            row_tooltip(response, row, "", None);
         }
-        row_tooltip(response, row, "", None);
         x += width;
     }
     output
@@ -1836,7 +1890,7 @@ fn compact_path(
         ui,
         path,
         max_width - (budget - remaining),
-        highlights,
+        highlights.map_or(BreadcrumbMode::Navigate, BreadcrumbMode::Search),
         quad_highlight,
         label_background,
         trailing_padding,
