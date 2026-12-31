@@ -948,6 +948,7 @@ struct Host {
     content: Rect,
     min_inner_size: LogicalSize<f64>,
     divider_drag: Option<(Id, Axis, Rect)>,
+    tab_drag: Option<Id>,
     modifiers: Modifiers,
     consumed_keys: HashSet<PhysicalKey>,
     sequence: Vec<usize>,
@@ -2886,6 +2887,7 @@ impl App {
             content: Rect::UNIT,
             min_inner_size: MIN_WINDOW_SIZE,
             divider_drag: None,
+            tab_drag: None,
             modifiers: Modifiers::default(),
             consumed_keys: HashSet::new(),
             sequence: Vec::new(),
@@ -5147,10 +5149,10 @@ impl App {
                         _ => old,
                     };
                     if matches!(action, Action::MoveTab(_)) {
-                        let tab = window.tabs.remove(old);
-                        window.tabs.insert(new, tab);
+                        window.move_tab(old, new);
+                    } else {
+                        window.active_tab = new;
                     }
-                    window.active_tab = new;
                     host.peek = None;
                     let pane = window.tabs[new].focused;
                     self.focus_pane(host.id, pane);
@@ -6529,6 +6531,15 @@ impl App {
         host: &mut Host,
         key: &winit::event::KeyEvent,
     ) -> bool {
+        use winit::keyboard::{Key, NamedKey};
+        if key.state == ElementState::Pressed
+            && key.logical_key == Key::Named(NamedKey::Escape)
+            && host.tab_drag.take().is_some()
+        {
+            host.consumed_keys.insert(key.physical_key);
+            host.repaint();
+            return true;
+        }
         #[cfg(target_os = "macos")]
         if let Some(probe) = self
             .smoke
@@ -6846,6 +6857,7 @@ impl App {
             #[cfg(target_os = "macos")]
             host.progress.clear();
             self.cancel_selection_drag(host);
+            host.tab_drag = None;
             return Ok(());
         }
         let Some(index) = self.index(host.id) else {
@@ -6884,6 +6896,10 @@ impl App {
         let tmuxx_tag = self
             .tmuxx_window(host.id)
             .map(|entry| entry.window_tag(host.id, &self.config().tmuxx_connections));
+        let reorder_tabs = tmuxx_tag.is_none() && state.tabs.len() > 1;
+        if !reorder_tabs || !host.focused {
+            host.tab_drag = None;
+        }
         let mut breadcrumb_rows = outliner::tab_rows(active, &self.directory_labels, 0, true);
         self.annotate_outline_rows(&mut breadcrumb_rows);
         if host
@@ -6941,6 +6957,7 @@ impl App {
         input::filter_egui_events(&mut raw, host.ui_input());
         if host.zoom_animation.is_running()
             && !host.modal_input()
+            && host.tab_drag.is_none()
             && host.content.contains([host.mouse.x, host.mouse.y])
         {
             raw.events.retain(|event| {
@@ -6987,6 +7004,7 @@ impl App {
         let mut search_commands = Vec::new();
         let mut layout_command = None;
         let mut tab_selection = None;
+        let mut tab_reorder = None;
         let mut outline_selection = None;
         let mut tab_outline_selection = None;
         let mut presentation_changed = false;
@@ -7115,6 +7133,7 @@ impl App {
                                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
+                                        let mut tab_bounds = Vec::with_capacity(state.tabs.len());
                                         for (index, tab) in state.tabs.iter().enumerate() {
                                             let (label, is_active) = self.tab_label(tab);
                                             let selected = index == state.active_tab;
@@ -7159,6 +7178,9 @@ impl App {
                                             }
                                             let mut button = egui::Button::selectable(selected, atoms)
                                                 .fill(fill);
+                                            if reorder_tabs {
+                                                button = button.sense(egui::Sense::click_and_drag());
+                                            }
                                             if selected {
                                                 button = button.corner_radius(egui::CornerRadius {
                                                     sw: 0,
@@ -7171,6 +7193,13 @@ impl App {
                                                 paint_zoom_icon(ui.painter(), rect, tab, foreground);
                                             }
                                             let response = button.response;
+                                            tab_bounds.push(response.rect);
+                                            if response.drag_started_by(egui::PointerButton::Primary)
+                                                && host.focused && (!host.modal_input() || host.popup_open)
+                                            {
+                                                host.tab_drag = Some(tab.id);
+                                                outliner_ui::hover::dismiss(ctx, host.viewport);
+                                            }
                                             if selected {
                                                 selected_tab = Some((response.rect, ui.clip_rect()));
                                             }
@@ -7209,13 +7238,21 @@ impl App {
                                                 tab_selection = Some(index);
                                                 commands.push(Action::CloseTab);
                                             }
-                                            if !host.modal_input() || host.popup_open {
+                                            if host.tab_drag.is_none() && (!host.modal_input() || host.popup_open) {
                                                 let target = outliner_ui::hover::show(&response, |ui| {
                                                     let mut rows = outliner::tab_rows(tab, &self.directory_labels, 0, selected);
                                                     self.annotate_outline_rows(&mut rows);
                                                     outliner_ui::tab_contents(ui, &rows, &self.workspace.pinned_panes, platform_accent)
                                                 });
                                                 tab_outline_selection = target.or(tab_outline_selection);
+                                            }
+                                        }
+                                        if let Some(tab) = host.tab_drag {
+                                            if let Some(from) = state.tabs.iter().position(|candidate| candidate.id == tab) {
+                                                tab_reorder = tab_drop(ui, &tab_bounds, from, accent).map(|to| (from, to));
+                                            }
+                                            if !ui.input(|input| input.pointer.primary_down()) {
+                                                host.tab_drag = None;
                                             }
                                         }
                                     });
@@ -8399,6 +8436,13 @@ impl App {
             host.peek = None;
             host.repaint();
         }
+        if let Some((from, to)) = tab_reorder
+            && let Some(window) = self.index(host.id)
+            && self.workspace.windows[window].move_tab(from, to)
+        {
+            self.changed();
+            host.repaint();
+        }
         if let Some(target) = outline_selection {
             self.select_outline(host, target, false);
         }
@@ -9166,6 +9210,9 @@ impl App {
     }
 
     fn mouse(&mut self, host: &mut Host, action: vt::MouseAction, button: Option<vt::MouseButton>) {
+        if host.tab_drag.is_some() {
+            return;
+        }
         self.update_mouse_hover(host);
         if host.hints.is_some() || host.modal_input() {
             return;
@@ -10127,6 +10174,7 @@ impl ApplicationHandler<Event> for App {
                     host.modifiers = Modifiers::default();
                     host.consumed_keys.clear();
                     host.divider_drag = None;
+                    host.tab_drag = None;
                     host.mouse_button = None;
                     host.selection_drag = None;
                     host.composing = false;
@@ -11161,6 +11209,57 @@ fn centered_tab_strip_rect(window: egui::Rect, available: egui::Rect, width: f32
         Pos2::new(left, available.top()),
         Vec2::new(width, available.height()),
     )
+}
+
+fn tab_drop(ui: &egui::Ui, tabs: &[egui::Rect], from: usize, accent: Color32) -> Option<usize> {
+    let first = *tabs.first()?;
+    let last = *tabs.last()?;
+    let clip = ui.clip_rect();
+    let bounds = first.union(last).expand(4.0).intersect(clip);
+    let (point, released, dt) = ui.input(|input| {
+        (
+            input.pointer.hover_pos().filter(|_| input.focused),
+            input.pointer.button_released(egui::PointerButton::Primary),
+            input.stable_dt,
+        )
+    });
+    if !released {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
+    let point = point.filter(|&point| bounds.contains(point))?;
+    if !released {
+        let edge = 16.0_f32.min(bounds.width() / 3.0);
+        let speed = 480.0 * dt.min(0.05);
+        let scroll = if point.x < clip.left() + edge && first.left() < clip.left() {
+            speed
+        } else if point.x > clip.right() - edge && last.right() > clip.right() {
+            -speed
+        } else {
+            0.0
+        };
+        if scroll != 0.0 {
+            ui.scroll_with_delta_animation(
+                Vec2::new(scroll, 0.0),
+                egui::style::ScrollAnimation::none(),
+            );
+        }
+    }
+    let slot = tabs.partition_point(|tab| tab.center().x <= point.x);
+    let to = slot - usize::from(from < slot);
+    if from == to {
+        return None;
+    }
+    let x = match slot {
+        0 => first.left() - 2.0,
+        slot if slot == tabs.len() => last.right() + 2.0,
+        slot => f32::midpoint(tabs[slot - 1].right(), tabs[slot].left()),
+    };
+    ui.painter().vline(
+        x.clamp(bounds.left(), bounds.right()),
+        first.y_range(),
+        egui::Stroke::new(2.0, accent),
+    );
+    released.then_some(to)
 }
 
 fn paint_tab_bleed(

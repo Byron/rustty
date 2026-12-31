@@ -6850,6 +6850,20 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
     let saved_pins = std::mem::replace(&mut app.workspace.pinned_panes, vec![right, second_last]);
     let saved_input = host.egui.egui_input_mut().clone();
     let saved_mouse = host.mouse;
+    let tab_button_rect = |app: &App, host: &Host, tab| {
+        app.context.viewport_for(host.viewport, |state| {
+            state
+                .prev_pass
+                .widgets
+                .layers()
+                .flat_map(|(_, widgets)| widgets)
+                .find(|widget| {
+                    widget.parent_id == egui::Id::new(("tab", window, tab))
+                        && widget.sense.senses_click()
+                })
+                .map(|widget| widget.interact_rect)
+        })
+    };
     let hover_check = (|| -> Result<()> {
         let first_state = &saved_window.tabs[0];
         let pinned_quad = first_state.root.quadrant(right).unwrap();
@@ -6888,21 +6902,9 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
                 .events
                 .push(egui::Event::PointerGone);
             app.draw(event_loop, &mut host)?;
-            let anchor = app
-                .context
-                .viewport_for(host.viewport, |state| {
-                    state
-                        .prev_pass
-                        .widgets
-                        .layers()
-                        .flat_map(|(_, widgets)| widgets)
-                        .find(|widget| {
-                            widget.parent_id == egui::Id::new(("tab", window, tab))
-                                && widget.sense.senses_click()
-                        })
-                        .map(|widget| widget.interact_rect.center())
-                })
-                .ok_or("missing tab hover anchor")?;
+            let anchor = tab_button_rect(app, &host, tab)
+                .ok_or("missing tab hover anchor")?
+                .center();
             host.mouse = anchor;
             host.egui
                 .egui_input_mut()
@@ -6961,6 +6963,54 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
                     "clicking a tab hover row did not switch tabs, zoom, and close the popup"
                         .into(),
                 );
+            }
+        }
+        for (dragged, after, outside, expected) in [
+            (first_tab, second_tab, true, [first_tab, second_tab]),
+            (first_tab, second_tab, false, [second_tab, first_tab]),
+            (second_tab, first_tab, false, [first_tab, second_tab]),
+        ] {
+            app.draw(event_loop, &mut host)?;
+            let start = tab_button_rect(app, &host, dragged)
+                .ok_or("missing dragged tab")?
+                .center();
+            let target = tab_button_rect(app, &host, after).ok_or("missing tab drop target")?;
+            let drop = egui::pos2(target.right() - 2.0, target.center().y);
+            let release = if outside {
+                drop + egui::vec2(0.0, 60.0)
+            } else {
+                drop
+            };
+            for (point, pressed) in [
+                (start, None),
+                (start, Some(true)),
+                (drop, None),
+                (release, None),
+                (release, Some(false)),
+            ] {
+                host.mouse = point;
+                host.egui.egui_input_mut().events.push(match pressed {
+                    Some(pressed) => egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                    None => egui::Event::PointerMoved(point),
+                });
+                app.draw(event_loop, &mut host)?;
+                if pressed.is_none() && point == drop && host.tab_drag != Some(dragged) {
+                    return Err("dragging the tab title did not start a reorder".into());
+                }
+            }
+            let tabs = &app.workspace.windows[index].tabs;
+            if !tabs.iter().map(|tab| tab.id).eq(expected)
+                || app.focused(window) != Some(second_last)
+                || app.tab(window).unwrap().zoom != Some(second_last)
+                || host.tab_drag.is_some()
+                || host.popup_open
+            {
+                return Err("tab drag did not preserve focus, zoom, or the expected order".into());
             }
         }
         Ok(())
@@ -8241,7 +8291,7 @@ fn check_outliner(app: &mut App, event_loop: &ActiveEventLoop, directory: &Path)
             "native_search_focus_checked": native_focus_available,
             "native_minimization_checked": native_focus_available,
             "background": app.background_smoke,
-            "checks": ["outliner-native-window", "outliner-hierarchy", "outliner-working-counts", "outliner-disclosure", "outliner-agent-filter", "outliner-agent-shared-branches", "outliner-command-stationary-hover", "outliner-command-restore-focus-zoom", "outliner-command-click-commits", "outliner-command-release-outside", "outliner-command-official-selection", "outliner-command-focus-transfer", "outliner-command-preserves-pin-edits", "outliner-command-deactivation", "outliner-navigation", "outliner-zoom", "outliner-single-tab-bar", "outliner-narrow-tab-bar", "window-breadcrumb-metadata", "outliner-tab-hover", "outliner-tab-hover-pins", "outliner-tab-hover-zoom", "outliner-pins", "outliner-pin-drag", "outliner-search", "outliner-search-navigation", "outliner-terminal-input", "outliner-quick-terminal", "outliner-close"],
+            "checks": ["outliner-native-window", "outliner-hierarchy", "outliner-working-counts", "outliner-disclosure", "outliner-agent-filter", "outliner-agent-shared-branches", "outliner-command-stationary-hover", "outliner-command-restore-focus-zoom", "outliner-command-click-commits", "outliner-command-release-outside", "outliner-command-official-selection", "outliner-command-focus-transfer", "outliner-command-preserves-pin-edits", "outliner-command-deactivation", "outliner-navigation", "outliner-zoom", "outliner-single-tab-bar", "outliner-narrow-tab-bar", "window-breadcrumb-metadata", "outliner-tab-hover", "outliner-tab-hover-pins", "outliner-tab-hover-zoom", "tab-drag-reorder", "outliner-pins", "outliner-pin-drag", "outliner-search", "outliner-search-navigation", "outliner-terminal-input", "outliner-quick-terminal", "outliner-close"],
             "captures": ["outliner.png", "outliner-collapsed.png", "outliner-agents.png", "outliner-command-preview.png", "outliner-tab-hover.png", "outliner-tab-hover-panels.png", "outliner-terminal.png", "outliner-quad.png", "outliner-quad-terminal.png", "outliner-nested.png", "outliner-nested-terminal.png", "outliner-pane.png", "outliner-pane-terminal.png", "outliner-narrow-terminal.png", "outliner-pinned.png", "outliner-pinned-terminal.png", "outliner-search.png", "outliner-search-empty.png", "outliner-search-navigation.png", "outliner-windows.png", "outliner-other-window.png", "outliner-quick.png", "outliner-flat.png"]
         }))?,
     )?;

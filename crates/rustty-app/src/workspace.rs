@@ -1321,6 +1321,17 @@ pub struct WindowState {
 }
 
 impl WindowState {
+    pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
+        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+            return false;
+        }
+        let active = self.tabs[self.active_tab].id;
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active_tab = self.tabs.iter().position(|tab| tab.id == active).unwrap();
+        true
+    }
+
     pub fn close_tab(&mut self, index: usize, focus: WindowCloseTabFocus) {
         self.tabs.remove(index);
         if self.active_tab > index
